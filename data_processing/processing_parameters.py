@@ -36,7 +36,7 @@ postprocessing_configurations = {"random_spikes": {"max_spikes_per_unit": 500},
                                  "noise_levels": {},
                                  "spike_amplitudes": {},
                                  "spike_locations": {},
-                                 "unit_locations": {},
+                                 "unit_locations": {}, # default method -> monopolar_triangualtion
                                  "template_metrics": {},
                                  "quality_metrics": {}}
 

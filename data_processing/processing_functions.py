@@ -99,6 +99,7 @@ def bad_channel_correction(recording, **kwargs): # detects bad channels based on
 
 
 def detect_and_correct_drift(recording, method, **kwargs): # motion estimation
+    # TODO: add plot of estimated motion & save (before & after correction; plot_motion_info() function)
     print(f"Correcting drift using {method}...")
     motion = si_preprocessing.compute_motion(recording, preset=method, **kwargs)
     recording_motion_corrected = si.sortingcomponents.motion.interpolate_motion(recording, motion)

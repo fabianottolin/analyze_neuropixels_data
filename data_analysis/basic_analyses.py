@@ -298,7 +298,7 @@ def get_normalized(data_to_normalize, normalization_method, baseline_window = No
         if normalized_rates is not None:
             normalized_mean_rates[unit_id] = normalized_rates
         else:
-            print(f"Unit {unit_id} baseline standard deviation or maximum firing rate is 0, skipping normalization") # return this message in normalize_unit (depending on normalization_method) and do isinstance check isntead?
+            print(f"Unit {unit_id} standard deviation or maximum firing rate is 0, skipping normalization") # return this message in normalize_unit (depending on normalization_method) and do isinstance check isntead?
             continue
 
     return normalized_mean_rates
@@ -308,6 +308,8 @@ def get_peristimulus_data(spikes, stimulus_onsets, window, bin_size = 0.01, verb
                           normalization_method: Literal["baseline_z-score", "baseline_subtraction", "max_rate", "global_z-score"] = None,
                           normalization_baseline = None, normalization_reference = None):
     # TODO: switch input order, first stimulus_onsets, then spikes, -> better for groupby_apply
+    # best would be to have one function to get_grand mean data that can be used in any loop (use yield?)
+            # and function that plots grand mean psth then (basically just calls other plotting function but does averageing either by unit or rec)
     """
     Calculates trial-relative firing times in window and mean firing rates per bin for given stimulus onsets.
     If a normalization_baseline is provided, normalized mean firing rates (z-scored) are returned as well.
@@ -567,12 +569,12 @@ def get_mean_baseline_firing_rate(spikes, stimuli, baseline_window, n_preceding_
     if len(stimuli) % (n_preceding_trials + 1) != 0:
         raise ValueError(f"Number of stimuli ({len(stimuli)}) is no multiple of n_preceding_trials ({n_preceding_trials}).")
 
-    baseline_rates = [firing_rate_per_trial(spikes, stimuli[j::n_preceding_trials + 1], baseline_window) for j in range(n_preceding_trials)] # one arrray for j-th member of each block
+    baseline_rates = [firing_rate_per_trial(spikes, stimuli[j::n_preceding_trials + 1], baseline_window) for j in range(n_preceding_trials+1)] # one arrray for j-th member of each block
     baseline_mean = np.mean([baseline_rate.values for baseline_rate in baseline_rates], axis=0)
 
-    return nap.TsdFrame(t = baseline_rates[n_preceding_trials - 1].index,
+    return nap.TsdFrame(t = baseline_rates[n_preceding_trials].index,
                         d = baseline_mean,
-                        columns = baseline_rates[n_preceding_trials - 1].columns) # n-1 -> last member of each block is trial of interest
+                        columns = baseline_rates[n_preceding_trials].columns) # n-1 -> last member of each block is trial of interest
 
 
 def wilcoxon_test_responsive(stimulus_onsets, spikes, baseline_window, response_window, alpha = 0.05, alternative="two-sided",
@@ -604,7 +606,7 @@ def wilcoxon_test_responsive(stimulus_onsets, spikes, baseline_window, response_
         Indexed by unit_id
         Columns: p_raw (float, uncorrected p-value), p_corrected (float, only returned if fdr_method != None), mean_difference, responsive (bool), direction
     """    
-    if n_preceding_trials is None and baseline_trials is None:
+    if n_preceding_trials is None:
         baseline_rates = firing_rate_per_trial(spikes, stimulus_onsets, baseline_window)
     else:
         baseline_trials = get_baseline_trials(stimulus_onsets, all_trials, n_preceding_trials)
@@ -625,7 +627,7 @@ def wilcoxon_test_responsive(stimulus_onsets, spikes, baseline_window, response_
         mean_difference.append(np.mean(difference))
 
         if np.all(difference == 0):
-            p_raw.append(1.0)
+            p_raw.append(1.0) # change to np.nan?
         else:     
             _, p_value = wilcoxon(difference, alternative = alternative, **kwargs_wilcoxon) # returns statisitc, p value
             p_raw.append(p_value)
@@ -869,6 +871,7 @@ def calculate_firing_rate_index(spikes, response_window, stimulus_a, stimulus_b,
 
 
 def compare_nominal_data(all_unit_ids, units_a, units_b, method: Literal["mcnemar"], **kwargs):
+    # TODO: change variable names to be more general
     """
     Compare two sets of nominal data (e.g.: responsive vs. non-responsive units) using specified method.
     
