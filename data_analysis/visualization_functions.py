@@ -10,7 +10,9 @@ import numpy as np
 import seaborn as sns
 from pathlib import Path
 from matplotlib.ticker import FuncFormatter
+from matplotlib.patches import Patch
 from scipy.ndimage import gaussian_filter
+from scipy.optimize import curve_fit
 from typing import Literal
 from basic_analyses import average_PSTH
 
@@ -18,7 +20,7 @@ from basic_analyses import average_PSTH
 def depth_rasterplot(data, alpha = 0.2):
     """
     ------ Parameters ------
-    data: TsGroup object, SortingAnalyzer object, or Path/string
+    data: pynapple.TsGroup object, spikeinterface.SortingAnalyzer object, or Path/string
         TsGroup object should have depth information in metadata (named "depth")
         Path/string should point to spikeinterface SortingAnalyzer
     """
@@ -80,7 +82,7 @@ def overlay_stimuli(ax, stimulus_epochs, stimulus_column = "stimulus", alpha = 0
     return ax
 
 
-def _plot_all_stimulus_onsets(axes, SOA, time_range, stimulus_duration = None, color = "#4D575C", shading = True, alpha_shading = 0.25, **kwargs):
+def _plot_all_stimulus_onsets(axes, SOA, time_range, stimulus_duration = None, color = "#4D575C", shading = True, alpha_shading = 0.2, **kwargs):
     """
     ------ Parameters ------
     time_range: tuple (min, max)
@@ -101,8 +103,10 @@ def _plot_all_stimulus_onsets(axes, SOA, time_range, stimulus_duration = None, c
     return axes
 
 
-def plot_unit_psth(ps_times_unit, mean_rates_unit, stimulus_duration, soa = None, color = "#4D575C", stimulus_color = "#53b874", other_stimulus_color = "#53b874", axes = None):
-    # TODO: split into plot_unit_psth() and unit_rasterplot(), then def unit_PSTH_and_rasterplot() calling both 
+def plot_unit_psth(ps_times_unit, mean_rates_unit, stimulus_duration, soa = None, color = "#4D575C", stimulus_color = "#53b874", other_stimulus_color = "#53b874",
+                   axes = None, color_raster_by = None, raster_color_map = "viridis"):
+    # TODO: split into plot_unit_psth() and unit_rasterplot(), then def unit_PSTH_and_rasterplot() calling both
+    # TODO: make color_raster_by possible for continuous values if it isn't already, change legend to colorbar if continuous
     """
     ------ Parameters ------
     ps_times_unit
@@ -116,7 +120,15 @@ def plot_unit_psth(ps_times_unit, mean_rates_unit, stimulus_duration, soa = None
     other_stimulus_color: str (default: "#53b874")
         Decides color other stimuli (those not at t=0) are plotted in
     axes: tuple (default: None)
+    color_raster_by: pd.Series or None (default: None)
+        If provided, the raster plot will be colored by the values in the series
+        Typically metadata column in pynapple.IntervalSet (e.g.: intervalset["stimulus_information"])
+        Length must match number of events in ps_times_units, so one value can be obtained for each event
+    color_raster_map: dict or matplotlib colormap (default: "viridis")
     """
+    if color_raster_by is not None and len(color_raster_by) != len(ps_times_unit):
+        raise ValueError(f"Number of events in color_raster_by ({len(color_raster_by)}) does not match number of events in ps_times_unit ({len(ps_times_unit)}).")
+    
     if axes is None:
         fig, (ax_mean, ax_spikes_raster) = plt.subplots(2, 1, sharex = True, height_ratios = [0.3, 1], figsize=(6, 6), gridspec_kw={"hspace": 0.3})
     else:
@@ -130,7 +142,20 @@ def plot_unit_psth(ps_times_unit, mean_rates_unit, stimulus_duration, soa = None
     ax_mean.axvline(0, color=stimulus_color, linestyle="--")
     ax_mean.tick_params(labelsize=18)
 
-    ax_spikes_raster.plot(ps_times_unit.to_tsd(), "|", markersize=5, color=color)
+    if color_raster_by is None:
+        ax_spikes_raster.plot(ps_times_unit.to_tsd(), "|", markersize=5, color=color)
+    else:
+        get_color = _get_color_map_function(raster_color_map, default_color = "grey")
+        raster = ps_times_unit.to_tsd() # Tsd.values are trial number
+        trial_labels = ps_times_unit.to_tsd(color_raster_by.values) # Tsd.values are corresponding labels per event
+
+        unique_labels = np.unique(color_raster_by.values)
+        legend_handles = []
+        for i, label in enumerate(unique_labels):
+            label_color = get_color(i, unique_labels)
+            ax_spikes_raster.plot(raster[trial_labels.values == label],  "|", markersize=5, color=label_color, label=str(label))
+            legend_handles.append(Patch(facecolor=label_color, label=str(label)))
+        ax_spikes_raster.legend(handles = legend_handles, fontsize=18, title_fontsize=18, loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
     ax_spikes_raster.set_ylabel("Event", fontsize=18)
     ax_spikes_raster.axvspan(0, stimulus_duration, alpha=0.25, color=stimulus_color)
     ax_spikes_raster.axvline(0, color=stimulus_color, linestyle="--")
@@ -248,7 +273,7 @@ def plot_mean_psth(data, stimulus_duration, units = None, soa = None, ax = None,
     
     means_per_time_bin, SE_per_time_bin = average_PSTH(data, units)
 
-    if sigma_smoothing_s is not None:
+    if sigma_smoothing_s is not None: #TODO: smoothing over SE is likely wrong, fix!
         bin_size = means_per_time_bin.index[1] - means_per_time_bin.index[0]
         sigma_smoothing_bins = sigma_smoothing_s / bin_size
         means_per_time_bin[:] = gaussian_filter(means_per_time_bin.values, sigma=sigma_smoothing_bins)
@@ -263,7 +288,8 @@ def plot_mean_psth(data, stimulus_duration, units = None, soa = None, ax = None,
     ax.fill_between(means_per_time_bin.index, means_per_time_bin - SE_per_time_bin, means_per_time_bin + SE_per_time_bin, color=color, alpha=0.2)
 
     if plot_stimulus:
-        ax.axvspan(0, stimulus_duration, alpha=0.25, color=stimulus_color)
+        if shading:
+            ax.axvspan(0, stimulus_duration, alpha=alpha_shading, color=stimulus_color)
         ax.axvline(0, color=stimulus_color, linestyle="--")
 
     if soa is not None:
@@ -274,7 +300,40 @@ def plot_mean_psth(data, stimulus_duration, units = None, soa = None, ax = None,
     return fig, ax
 
 
-def overlay_protocol_type(ax, protocol_names, stimuli_per_protocol: list, color_map = plt.cm.gist_rainbow):
+def _get_color_map_function(color_map, default_color = "white", exact = True):
+    """
+    Enables flexible color mapping via dict or matplotlib.mcolors.Colormap.
+
+    ------ Parameters ------
+    color_map: dict or matplotlib colormap
+    default_color: str (default: "white")
+    exact: bool (default: True)
+        If True, exact matches are used to get color from dict, if False partial & case-insensitive matches are used
+
+    Returns get_color(i, level_names) function that takes index i and list of names as input
+    """
+    if isinstance(color_map, str):
+        color_map = plt.get_cmap(color_map)
+    
+    if isinstance(color_map, dict): # dict color mapping
+        def get_color(i, level_names):
+            if exact:
+                section_color = color_map.get(level_names[i], None)
+            else:
+                section_color = next((value for key, value in color_map.items() if str(key).lower() in str(level_names[i]).lower()), None)
+            if section_color is None:
+                print(f"Warning: No color found for protocol {level_names[i]} in color_map. Using default color.")
+                section_color = default_color
+            return section_color
+    elif isinstance(color_map, mcolors.Colormap):
+        def get_color(i, level_names):
+            return color_map(i/(len(level_names)-1))
+    else:
+        raise ValueError("color_map must be dict or matplotlib colormap.")
+    return get_color
+
+
+def overlay_protocol_type(ax, protocol_names, stimuli_per_protocol: list, color_map = plt.cm.gist_rainbow, exact = False):
     """
     ------ Parameters ------
     protocol_names
@@ -284,18 +343,7 @@ def overlay_protocol_type(ax, protocol_names, stimuli_per_protocol: list, color_
     color_map: dict or matplotlib colormap (default: plt.cm.gist_rainbow)
         If dict, keys are protocol names (or unique identifiers in protocol names) and values are colors
     """
-    if isinstance(color_map, dict): # dict color mapping
-        def get_color(i, protocol_names):
-            section_color = next((value for key, value in color_map.items() if key.lower() in protocol_names[i].lower()), None)
-            if section_color is None:
-                print(f"Warning: No color found for protocol {protocol_names[i]} in color_map. Using default color.")
-                section_color = "white" # default color
-            return section_color
-    elif isinstance(color_map, mcolors.Colormap):
-        def get_color(i, protocol_names):
-            return color_map(i/len(protocol_names))
-    else:
-        raise ValueError("color_map must be dict or matplotlib colormap.")
+    get_color = _get_color_map_function(color_map, default_color = "white", exact = exact)
 
     previous_stimulus = 0
     for i in range(len(protocol_names)):
@@ -310,7 +358,7 @@ def overlay_protocol_type(ax, protocol_names, stimuli_per_protocol: list, color_
 
 
 def plot_population_heatmap(plot_matrix, time_edges, stimulus_duration = None, soa= None, smooth = True, sigma_smoothing = (1,1), ax = None,
-                            vmin = None, vmax = None, t0_color = "white", shading = True, alpha_shading = 0.1, label_legend_bar = "Firing rate"):
+                            vmin = None, vmax = None, t0_color = "white", shading = True, alpha_shading = 0.1, legend_bar = True, label_legend_bar = "Firing rate"):
     """
     Plots time (relative to stimulus onset) on x, unit ids (sorted as specified in get_population_heatmap_data) on y, firing rate as color.
 
@@ -348,9 +396,11 @@ def plot_population_heatmap(plot_matrix, time_edges, stimulus_duration = None, s
     ax.set_xlabel("Time relative to stimulus onset (s)", fontsize=18)
     ax.set_ylabel("Units", fontsize=18)
     ax.tick_params(left = False, labelleft=False, labelsize = 18)
-    legend_bar = plt.colorbar(img, ax = ax)
-    legend_bar.set_label(label_legend_bar, fontsize=18)
-    legend_bar.ax.tick_params(labelsize=18)
+
+    if legend_bar:
+        legend_bar = plt.colorbar(img, ax = ax)
+        legend_bar.set_label(label_legend_bar, fontsize=18)
+        legend_bar.ax.tick_params(labelsize=18)
     
     return fig, ax
 
@@ -389,7 +439,7 @@ def highlight_units_in_heatmap(heatmap_sorted_ids, highlighted_ids: list, heatma
     return heatmap_ax
 
 
-def response_scatterplot(scatterplot_data, ax = None, identity_line: Literal["rising", "falling", None] = "rising", color = "#585858", color_by = None,
+def response_scatterplot(scatterplot_df, x: str = "x", y: str = "y", ax = None, identity_line: Literal["rising", "falling", None] = "rising", color = "#585858", color_by = None,
                          color_map = None, highlight_units = None, highlight_color = "#FC1494", identity_line_color = "gray", label_unit_ids = False,
                          **scatterplot_kwargs): # add highlight kwargs, then .update()?
     """
@@ -409,11 +459,12 @@ def response_scatterplot(scatterplot_data, ax = None, identity_line: Literal["ri
         If you want to use some unit information that is not already in TsGroup.metadata add it to TsGroup.metadata before using get_response_scatterplot_data()
     color_map: str or dict
         You can pass a dictionary mapping categorical values in color_by to colors
-    highlight_ids: list or None (default: None)
+    highlight_units: list or None (default: None)
         Unit ids to highlight
     label_unit_ids: bool or list (default: False)
         Prints unit ids in plot. If True all unit ids are added, if list only the unit ids specified in the list
     """
+    # TODO: use _get_color_map_function() here?
     if ax is None:
         fig, ax = plt.subplots()
     else:
@@ -422,18 +473,18 @@ def response_scatterplot(scatterplot_data, ax = None, identity_line: Literal["ri
     sns.despine()
 
     if color_by is None:
-        ax.scatter(scatterplot_data["x"], scatterplot_data["y"], color=color, **scatterplot_kwargs)
+        ax.scatter(scatterplot_df[x], scatterplot_df[y], color=color, **scatterplot_kwargs)
     elif isinstance(color_map, dict): # for categorical color values
-        if (missing:=set(scatterplot_data[color_by]) - set(color_map)):
+        if (missing:=set(scatterplot_df[color_by]) - set(color_map)):
             print(f"Warning: Missing colors for categories: {missing} in color_map. Assigning default color {color} to these categories.")
             color_map.update({missing_category: color for missing_category in missing})
-        category_colors = scatterplot_data[color_by].map(color_map)
-        scatterplot = ax.scatter(scatterplot_data["x"], scatterplot_data["y"], c=category_colors, **scatterplot_kwargs)
-        legend_handles = [plt.Rectangle((0, 0), 1, 1, color=color_map[category]) for category in scatterplot_data[color_by].unique()]
-        legend_labels = [str(label) for label in scatterplot_data[color_by].unique()]
+        category_colors = scatterplot_df[color_by].map(color_map)
+        scatterplot = ax.scatter(scatterplot_df[x], scatterplot_df[y], c=category_colors, **scatterplot_kwargs)
+        legend_handles = [plt.Rectangle((0, 0), 1, 1, color=color_map[category]) for category in scatterplot_df[color_by].unique()]
+        legend_labels = [str(label) for label in scatterplot_df[color_by].unique()]
         fig.legend(legend_handles, legend_labels, loc="upper right", fontsize=18, frameon=False, bbox_to_anchor=(1.3, 0.9))
     else: # continuous color values
-        scatterplot = ax.scatter(scatterplot_data["x"], scatterplot_data["y"], c=scatterplot_data[color_by].values, cmap=color_map, **scatterplot_kwargs)
+        scatterplot = ax.scatter(scatterplot_df[x], scatterplot_df[y], c=scatterplot_df[color_by].values, cmap=color_map, **scatterplot_kwargs)
         legend_bar = plt.colorbar(scatterplot, ax=ax)
         legend_bar.set_label(color_by, fontsize=18)
         legend_bar.ax.tick_params(labelsize=18)
@@ -446,21 +497,164 @@ def response_scatterplot(scatterplot_data, ax = None, identity_line: Literal["ri
         ax.plot(limits, limits[::-1], color=identity_line_color, linestyle="-", lw=1, zorder=0)
 
     if highlight_units is not None:
-        if missing:= set(highlight_units) - set(scatterplot_data.index):
+        if missing:= set(highlight_units) - set(scatterplot_df.index):
             print(f"Warning: {len(missing)} unit id(s) to highlight not found in scatterplot data unit ids: {missing}")
-        highlighted = scatterplot_data[scatterplot_data.index.isin(highlight_units)]
-        ax.scatter(highlighted["x"], highlighted["y"], facecolor = "none", edgecolor = highlight_color, linewidth = 1.5)
+        highlighted = scatterplot_df[scatterplot_df.index.isin(highlight_units)]
+        ax.scatter(highlighted[x], highlighted[y], facecolor = "none", edgecolor = highlight_color, linewidth = 1.5)
 
     if label_unit_ids:
-        ids_to_label = scatterplot_data.index if isinstance(label_unit_ids, bool) else label_unit_ids
-        if missing:= set(ids_to_label) - set(scatterplot_data.index):
+        ids_to_label = scatterplot_df.index if isinstance(label_unit_ids, bool) else label_unit_ids
+        if missing:= set(ids_to_label) - set(scatterplot_df.index):
             print(f"Warning: {len(missing)} unit id(s) to label not found in scatterplot data unit ids: {missing}")
-        for unit_id, row in scatterplot_data[scatterplot_data.index.isin(ids_to_label)].iterrows():
-            ax.annotate(str(unit_id), (row["x"], row["y"]), textcoords="offset points", xytext=(3.5, 3.5), fontsize=8, alpha=0.7)            
+        for unit_id, row in scatterplot_df[scatterplot_df.index.isin(ids_to_label)].iterrows():
+            ax.annotate(str(unit_id), (row[x], row[y]), textcoords="offset points", xytext=(3.5, 3.5), fontsize=8, alpha=0.7)            
 
+    ax.set_xlabel(x, fontsize=18)
+    ax.set_ylabel(y, fontsize=18)
     ax.tick_params(labelsize=18)
     ax.set_title("Scatter plot units", fontsize=20)
 
     fig.tight_layout()
+
+    return fig, ax
+
+
+def _log_growth_function(n, L, k, x0, y0): # TODO: move to utils and import?
+    return y0 + L / (1 + np.exp(-k * (n - x0)))
+
+
+def _add_trend_line(x, y, ax, color, method = "linear", **kwargs):
+    # TODO: add function to basic analyses like fit_line(), with options for linear, log, different fitting methods, etc.
+        # use instead of polyfit(), I think polyfit does linear & OLS, but check
+    match method:
+        case "linear": 
+            slope, intercept = np.polyfit(x, y, 1)
+            ax.plot(x, slope * x + intercept, color=color, **kwargs)
+        case "log_growth":
+            mask = np.isfinite(x) & np.isfinite(y)
+            x_fit = x[mask]
+            y_fit = y[mask]
+
+            if len(x_fit) < 4:
+                raise ValueError(f"Log-growth needs >= 4 finite points, got {len(x_fit)}")
+
+            try:
+                popt, pcov = curve_fit(_log_growth_function, x_fit, y_fit,
+                p0=[y_fit.max() - y_fit.min(), 1 / (np.ptp(x_fit) or 1), np.median(x_fit), y_fit.min()],
+                maxfev=10000)
+                x_dense = np.linspace(x_fit.min(), x_fit.max(), 200)
+                ax.plot(x_dense, _log_growth_function(x_dense, *popt), color=color, **kwargs)
+            except RuntimeError as e:
+                print("RuntimeError during curve fitting:", e)
+        case _:
+            raise ValueError(f"Unknown method: {method}. Supported methods are: 'linear', 'log_growth'.")
+    return ax
+
+
+def plot_average_response_per_trial(x, y, errorbar = None, ax = None, color = "#585858", color_by = None, color_map = "viridis", alpha = 0.8, dot_size = 10, trend_line = False,
+                                    kwargs_trend_line = {}, **scatterplot_kwargs):
+    # TODO: overwrite defaults with scatterplot_kwargs properly
+    """
+    ------ Parameters ------
+    x: array-like
+        Data for x-axis (e.g.: trial number)
+    y: array-like
+        Data for y-axis (e.g.: firing rate)
+    color_by: array-like
+        Trial type information to color by, corresponding to each trial in x and y
+    """
+    if ax is None:
+        fig, ax = plt.subplots()
+    else:
+        fig = ax.get_figure()
+    sns.despine()
+
+    if color_by is None:
+        ax.scatter(x, y, color=color, alpha=alpha, s=dot_size, **scatterplot_kwargs)
+        if errorbar is not None:
+            ax.errorbar(x, y, yerr=errorbar, fmt="none", ecolor=color, capsize = 5)
+        if trend_line:
+            kwargs_trend_line.setdefault("linewidth", 2)
+            kwargs_trend_line.setdefault("color", color)
+            ax = _add_trend_line(x, y, ax, **kwargs_trend_line)
+    else:
+        if len(color_by) != len(x):
+            raise ValueError("Length of color_by must match length of x and y.")
+
+        trial_types = np.unique(color_by)
+        get_color = _get_color_map_function(color_map, default_color = color)
+        legend_handles = []
+        for i, trial_type in enumerate(trial_types):
+            type_color = get_color(i, trial_types)
+            ax.scatter(x[color_by == trial_type], y[color_by == trial_type], color=type_color, alpha=alpha, s=dot_size, **scatterplot_kwargs)
+            if errorbar is not None:
+                ax.errorbar(x[color_by == trial_type], y[color_by == trial_type], yerr=errorbar[color_by == trial_type],
+                            fmt="none", ecolor=type_color, capsize = 5)
+            legend_handles.append(Patch(facecolor=type_color, label=str(trial_type)))
+            if trend_line:
+                kwargs_trend_line.setdefault("linewidth", 2)
+                ax = _add_trend_line(x[color_by == trial_type], y[color_by == trial_type], ax, color = type_color, **kwargs_trend_line)
+        ax.legend(handles=legend_handles, fontsize=18, loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
+
+    ax.set_xlabel("Trial number", fontsize=18)
+    ax.set_ylabel("Spikes/s", fontsize=18)
+    ax.set_title("Average firing rate per trial", fontsize=20)
+    ax.tick_params(labelsize=18)
+    fig.tight_layout()
+
+    return fig, ax
+
+
+def plot_connected_points(plot_df, x_columns: list, ax=None, line_color="lightgrey", line_kwargs = {}, color_map=None, violin=True,
+                          continuous_data = False, legend = True, plot_median_line = True):
+    """
+    Plots values in different conditions and connects observations from same unit with a line. Optionally plots distribution too.
+
+    ------ Parameters ------
+    plot_df: pd.DataFrame
+        Indexed by individual observations (e.g.: units), columns passed via x_columns will be plotted as conditions on x-axis.
+    x_columns: list
+        List of column names in plot_df to be plotted on x-axis.
+    """
+    if ax is None:
+        fig, ax = plt.subplots()
+    else:
+        fig = ax.get_figure()
+
+    sns.despine()
+
+    values = plot_df[x_columns].to_numpy(dtype=float).T # rows conditions, columns units to match expected input of matplotlib
+    if continuous_data:
+        x = np.array(x_columns, dtype=float) # TODO: not tested yet
+    else:
+        x = np.arange(values.shape[0])
+
+    ax.plot(x, values, color=line_color, alpha=0.5, lw=1, zorder=1, **line_kwargs)
+
+    if violin:
+        parts = ax.violinplot([condition[~np.isnan(condition)] for condition in values], positions=x, showextrema = False, showmedians =True) # nan cehck needed?
+
+        colors = [color_map.get(condition) for condition in x_columns] # -> needs to match len/order of conditions # TODO: use custom fucntion to use color
+        parts["cmedians"].set_color(colors)
+        for body, color in zip(parts["bodies"], colors):
+            body.set_facecolor(color)
+            body.set_alpha(0.25)
+
+    long_df = plot_df[x_columns].melt(var_name="condition",value_name="value")
+    sns.swarmplot(data=long_df, x="condition", y="value", hue = "condition", palette=color_map, size=5, legend = False, ax=ax)
+
+    if plot_median_line:
+        ax.plot(x, np.nanmedian(values, axis=1), color="black", marker=".", lw=2, zorder=0, label="median")
+
+    ax.set_xticks(x, [f"{condition:g}" for condition in x_columns])
+    ax.tick_params(labelsize=18)
+    ax.set_xlim(-0.5, len(x) - 0.5)
+
+    if legend:
+        legend_handles = []
+        for i, label in enumerate(x_columns):
+            label_color = color_map.get(label) # TODO: use proper color fct
+            legend_handles.append(Patch(facecolor=label_color, label=str(label)))
+        ax.legend(handles = legend_handles, fontsize=18, title_fontsize=18, loc="upper left", bbox_to_anchor=(1.01, 1), frameon=False)
 
     return fig, ax

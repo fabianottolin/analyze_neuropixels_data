@@ -1,7 +1,10 @@
 ## high priority ##
 - implement raw data quality metrics!
 - implement option to split_by for multiple shanks/regions
+	- do automatically for NP2.0
 - fix detect outside channels batched
+- save information about interpolated channels somewhere!
+- add visual overview of quality metrics
 
 ## regular ##
 - add error to manual channel detection if subset not in selected

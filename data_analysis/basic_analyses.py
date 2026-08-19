@@ -1,6 +1,8 @@
 ### basic analyses functions ###
 ## code so that u can reuse the functions for future projects given sorting_analyzer
 
+from urllib import response
+
 import numpy as np
 import spikeinterface.extractors as si_extractors
 import spikeinterface as si
@@ -9,7 +11,7 @@ import pynapple as nap
 from pathlib import Path
 from typing import Literal
 from scipy.interpolate import interp1d
-from scipy.stats import wilcoxon, chi2
+from scipy.stats import wilcoxon, chi2, friedmanchisquare, sem
 from scipy.ndimage import gaussian_filter1d
 from scipy.signal import find_peaks
 from statsmodels.stats.multitest import multipletests
@@ -367,6 +369,7 @@ def average_PSTH(data, units = None):
         if units is None:
             units = data.keys()
         combined_df = pd.DataFrame({unit: data[unit].as_series() for unit in units})
+    print(f"N = {len(combined_df.columns)}")
     means_per_time_bin = combined_df.mean(axis=1)
     SE_per_time_bin = combined_df.sem(axis=1)
     return means_per_time_bin, SE_per_time_bin
@@ -498,6 +501,7 @@ def firing_rate_per_trial(spikes, trial_onsets, window):
     Get spike rate in fixed window relative to trial onsets.
     
     ------ Parameters ------
+    trial_onsets: nap.Ts or nap.IntervalSet
     window: tuple (start, end)
         (min, max) of analysis window in seconds (relative to stimulus onset)
 
@@ -513,6 +517,77 @@ def firing_rate_per_trial(spikes, trial_onsets, window):
     
     counts = spikes.count(ep = window_epochs)
     return counts/window_size
+
+
+def average_trial_firing_rates(trials, spikes, response_window, trial_bin_size = 1, average_across_units = True, trial_numbers = None,
+                               baseline_window = None):
+    """
+    Calculates average firing rate in response window across units, optionally bin across trials as well.
+
+    ------ Parameters ------
+    trials: nap.IntervalSet or nap.Ts
+    response_window: tuple
+        Time window (start, end) relative to trial onset to calculate firing rate
+    trial_bin_size: int (default: 1)
+        Number of trials to bin together for averaging
+        If 1 -> no binning, one point per trial
+    trial_numbers: array-like (default: None)
+        Provide if you want to bin trials provided based on absolute trial positions
+
+    ------ Returns ------
+    pd.DataFrame with columns "mean", "SE" if average_across_units = True, else columns are unit ids
+        Indexed by bin centers (if trial_numbers is None) or bin numbers (if trial_numbers is provided)
+    """
+    # TODO: merge average firing rate per trial (as _average_trial_firing_rates()) into firing_rate_per_trial() if average_across_units = True?
+        # add checks for input combinations if you decide to do this
+    # TODO: use normalize_unit(), make it more general by adding reference rate for cases with baseline?
+    firing_rates_per_trial = firing_rate_per_trial(spikes, trials, response_window)
+
+    # baseline normalization #TODO: add more options, see if reusing normalize_unit makes sense or not?
+    if baseline_window is not None:
+        baseline = firing_rate_per_trial(spikes, trials, baseline_window)
+        firing_rates_per_trial = nap.TsdFrame(t = firing_rates_per_trial.t,
+                                            d = firing_rates_per_trial.values - baseline.values,
+                                            columns = firing_rates_per_trial.columns)
+
+    if trial_numbers is None:
+        bin_index = np.arange(len(firing_rates_per_trial)) // trial_bin_size
+    else:
+        if len(trial_numbers) != len(trials):
+            raise ValueError("Length of trial_numbers must match length of trials.")
+        bin_index = trial_numbers // trial_bin_size
+    bins = np.unique(bin_index)
+    binned_across_trials = np.array([firing_rates_per_trial[bin_index == b].mean(axis=0) for b in bins]) # average across bins
+
+    if average_across_units:
+        SE = sem(binned_across_trials, axis=1) if len(firing_rates_per_trial.columns) > 1 else np.full(len(bins), np.nan)
+        data = np.column_stack([binned_across_trials.mean(axis=1), SE])
+        columns = ["mean", "SE"]
+    else:
+        data = binned_across_trials
+        columns = np.asarray(firing_rates_per_trial.columns) # units
+
+    if trial_numbers is None:
+        time_index = np.array([firing_rates_per_trial.t[bin_index == b].mean() for b in bins]) # bin centers
+    else:
+        time_index = bins
+
+    return pd.DataFrame(data, index = time_index, columns = columns)
+
+
+def firing_rate_per_unit(stimuli, spikes, window, n_preceding_trials = None, all_trials = None):
+    """
+    Get mean firing rate in window across all trials in stimuli (one row per unit in spikes)
+    """
+    if n_preceding_trials is None:
+        firing_rates = firing_rate_per_trial(spikes, stimuli, window)
+    else:
+        baseline_trials = get_baseline_trials(stimuli, all_trials, n_preceding_trials)
+        if not np.allclose(baseline_trials[n_preceding_trials::n_preceding_trials + 1].start, stimuli.start): # is this still needed?
+            raise ValueError("Baseline and response onsets are not aligned trial-for-trial.")
+        firing_rates = get_mean_baseline_firing_rate(spikes, baseline_trials, window, n_preceding_trials)
+
+    return pd.Series(firing_rates.mean(axis=0), index = spikes.index, name="mean_firing_rate")
 
 
 def spike_count_per_trial(spikes, trial_onsets, window):
@@ -577,6 +652,24 @@ def get_mean_baseline_firing_rate(spikes, stimuli, baseline_window, n_preceding_
                         columns = baseline_rates[n_preceding_trials].columns) # n-1 -> last member of each block is trial of interest
 
 
+def average_across_conditions(peristimulus_data_list: dict):
+    """
+    ------ Parameters ------
+    peristimulus_data_list: list of dicts containing nap.Tsd objects to average, each entry is one condition
+    """
+    if any(d.keys() != peristimulus_data_list[0].keys() for d in peristimulus_data_list[1:]):
+        raise ValueError("Units differ across elements in peristimulus_data_list.")
+
+    average_peristimulus_data = {}
+    for unit in peristimulus_data_list[0].keys():
+        per_unit = [data[unit] for data in peristimulus_data_list]
+        times = per_unit[0].t 
+        if not all(np.allclose(tsd.t, times) for tsd in per_unit[1:]):
+            raise ValueError(f"Time points differ across elements for unit {unit}.")
+        average_peristimulus_data[unit] = nap.Tsd(t = times, d=np.mean([tsd.values for tsd in per_unit], axis=0))
+    return average_peristimulus_data
+
+
 def wilcoxon_test_responsive(stimulus_onsets, spikes, baseline_window, response_window, alpha = 0.05, alternative="two-sided",
                              fdr_method = "fdr_bh", n_preceding_trials = None, all_trials = None, **kwargs_wilcoxon): # maybe create spikes_group class and add to that?
     """
@@ -605,7 +698,7 @@ def wilcoxon_test_responsive(stimulus_onsets, spikes, baseline_window, response_
     results: pandas.DataFrame
         Indexed by unit_id
         Columns: p_raw (float, uncorrected p-value), p_corrected (float, only returned if fdr_method != None), mean_difference, responsive (bool), direction
-    """    
+    """
     if n_preceding_trials is None:
         baseline_rates = firing_rate_per_trial(spikes, stimulus_onsets, baseline_window)
     else:
@@ -793,12 +886,15 @@ def classify_responsive_units(stimulus_times, spikes, baseline_window, response_
 
 def get_population_heatmap_data(spikes, stimuli, configs, normalization_method, normalization_baseline = None, sort_by: Literal["mean_response", "peak_response", "unit_id", "custom_sorting"] = "unit_id",
                                 sort_window = None, verbose = True, custom_unit_sorting = None, normalization_reference = None):
+    # TODO: add check that all ids in custom sorting are in spikes.index (print missing in error message like in other functions)
     """
     ------ Parameters ------
     spikes: nap.TsGroup
     stimuli: nap.IntervalSet or nap.Ts
     configs: AnalysisConfigurations
     normalization_baseline: tuple (start, end)
+    custom_unit_sorting: list
+        List of sorted unit ids
     normalization_reference: PeristimulusData
         Results of get_peristimulus_data for reference condition
     
@@ -864,7 +960,7 @@ def calculate_firing_rate_index(spikes, response_window, stimulus_a, stimulus_b,
     if isinstance(stimulus_a, nap.IntervalSet): stimulus_a = nap.Ts(stimulus_a.start)
     if isinstance(stimulus_b, nap.IntervalSet): stimulus_b = nap.Ts(stimulus_b.start)
     
-    a_mean = firing_rate_per_trial(spikes, stimulus_a, response_window).mean(axis=0)
+    a_mean = firing_rate_per_trial(spikes, stimulus_a, response_window).mean(axis=0) # use firing_rate_per_unit() here?
     b_mean = firing_rate_per_trial(spikes, stimulus_b, response_window).mean(axis=0)
 
     return pd.DataFrame({result_column_name: formula(a_mean, b_mean)}, index=pd.Index(spikes.index, name="unit_id"))
@@ -928,7 +1024,8 @@ def GLM_likelihood_ratio_test(full_result, reduced_result):
     return lr_stat, lr_p_value, lr_df
 
 
-def get_response_scatterplot_data(spikes, x_events, y_events, response_metric: Literal["mean_rate", "peak_rate"], response_window, bin_size = None):
+def get_response_scatterplot_data(spikes, x_events, y_events, response_metric: Literal["mean_rate", "peak_rate"], response_window, bin_size = None,
+                                  x_name: str = "x", y_name: str = "y"):
     """
     """
     if isinstance(x_events, nap.IntervalSet):
@@ -937,7 +1034,7 @@ def get_response_scatterplot_data(spikes, x_events, y_events, response_metric: L
         y_events = nap.Ts(y_events.start)
 
     match response_metric:
-        case "mean_rate":
+        case "mean_rate": #TODO: use get_firing_rate_per_unit() here (.values?)
             x_vals = firing_rate_per_trial(spikes, x_events, response_window).mean(axis=0)
             y_vals = firing_rate_per_trial(spikes, y_events, response_window).mean(axis=0)
         case "peak_rate":
@@ -948,8 +1045,39 @@ def get_response_scatterplot_data(spikes, x_events, y_events, response_metric: L
         case _:
             raise ValueError(f"Response metric {response_metric} not implemented. Please choose from 'mean_rate' or 'peak_rate'.")
         
-    results_df = pd.DataFrame({"x": x_vals, "y": y_vals}, index = spikes.index) # unit_ids as index
+    results_df = pd.DataFrame({x_name: x_vals, y_name: y_vals}, index = spikes.index) # unit_ids as index
     return results_df.join(spikes.metadata)
+
+
+def compare_paired(comparison_df: pd.DataFrame, test, effect_size_measure = "median_difference", verbose = True, **kwargs):
+    """
+    comparison_df: pandas.DataFrame
+        Rows are observations (len(comparison_df) = N), columns are conditions
+    """
+    match test:
+        case "wilcoxon":
+            if len(comparison_df.columns) != 2:
+                raise ValueError("Wilcoxon test requires exactly two conditions (columns) in comparison_df.")
+            a, b = comparison_df.to_numpy().T
+            difference = b - a
+            if np.all(difference == 0):
+                print("All differences are zero")
+                return None # change?
+            else:
+                stat, p_value = wilcoxon(difference, **kwargs) # returns statisitc, p value
+                if verbose:
+                    print(f"Wilcoxon test: p = {p_value:.4f}, median difference = {np.median(difference):.4f}, N = {len(comparison_df)}")
+                effect_size = np.median(difference) # TODO: implement get_effect_size(effect_size_measure)
+                return TestResults(test=test, p_value=p_value, statistic=stat, n=len(comparison_df), effect_size=effect_size, effect_size_measure=effect_size_measure)
+        case "friedmann":
+            if len(comparison_df.columns) < 2:
+                raise ValueError("Friedman test requires at least two conditions (columns) in comparison_df.")
+            stat, p_value = friedmanchisquare(*[comparison_df[col] for col in comparison_df.columns])
+            if verbose:
+                print(f"Friedman test: p = {p_value:.4f}, statistic = {stat:.4f}, N = {len(comparison_df)}")
+            return TestResults(test=test, p_value=p_value, statistic=stat, n=len(comparison_df))
+        case _:
+            raise ValueError(f"Test {test} not implemented. Please choose 'wilcoxon' or 'friedmann'.")
 
 
 
@@ -962,7 +1090,7 @@ class AnalysisConfigurations: #TODO: add other configurations that are reusable 
     def __post_init__(self):
         if len(self.window) != 2:
             raise ValueError("window must be a tuple with (min, max)")
-          
+
 
 @dataclass
 class PeristimulusData: # TODO: use class instead of dict, replace everywhere in code
@@ -970,5 +1098,15 @@ class PeristimulusData: # TODO: use class instead of dict, replace everywhere in
     mean_rates: dict[int, nap.Tsd] # unit ids as keys, nap.Tsd with mean_rates per bin as values
     standard_deviation: dict
     normalized_mean_rates = None
+
+
+@dataclass
+class TestResults:
+    test: str
+    p_value: float
+    statistic: float
+    n: int
+    effect_size: float = None
+    effect_size_measure: str = None
 
 # TODO: add normalization configs class? (similar to configs in project specific functions?)
