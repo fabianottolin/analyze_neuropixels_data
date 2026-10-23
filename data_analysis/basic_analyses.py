@@ -541,6 +541,7 @@ def average_trial_firing_rates(trials, spikes, response_window, trial_bin_size =
     # TODO: merge average firing rate per trial (as _average_trial_firing_rates()) into firing_rate_per_trial() if average_across_units = True?
         # add checks for input combinations if you decide to do this
     # TODO: use normalize_unit(), make it more general by adding reference rate for cases with baseline?
+    # TODO: add average_across_trials = False, and trial_bin_size = None as defaults if True and None use all trials, if False behave like if trial_bin_size = 1 now
     firing_rates_per_trial = firing_rate_per_trial(spikes, trials, response_window)
 
     # baseline normalization #TODO: add more options, see if reusing normalize_unit makes sense or not?

@@ -23,6 +23,7 @@ def check_streams(recording_path, stream_name = Literal[".ap", ".ap-SYNC"], verb
 
 
 def load_matlab_data(file: Path, mat_variable_name: str, column_names: list = None):
+    # TODO: automatic addition of variable names
     matlab_data = loadmat(file, struct_as_record=False, squeeze_me=True)
     matlab_data = matlab_data.get(mat_variable_name, {})
 

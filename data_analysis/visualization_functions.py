@@ -162,7 +162,7 @@ def plot_unit_psth(ps_times_unit, mean_rates_unit, stimulus_duration, soa = None
     if soa is not None: # plot other stimuli as well
         bin_size = round(mean_rates_unit.index[1] - mean_rates_unit.index[0], 4)
         time_range = ((min(mean_rates_unit.index) - bin_size/2), (max(mean_rates_unit.index) + bin_size/2))
-        _plot_all_stimulus_onsets([ax_mean, ax_spikes_raster], soa, time_range, stimulus_duration = stimulus_duration, color = other_stimulus_color)
+        _plot_all_stimulus_onsets([ax_mean, ax_spikes_raster], soa, time_range, stimulus_duration = stimulus_duration, color = other_stimulus_color, alpha_shading = 0.25)
     ax_spikes_raster.set_xlabel("Time from event (s)", fontsize=18)
     ax_spikes_raster.tick_params(labelsize=18)
 
@@ -357,7 +357,7 @@ def overlay_protocol_type(ax, protocol_names, stimuli_per_protocol: list, color_
     return ax
 
 
-def plot_population_heatmap(plot_matrix, time_edges, stimulus_duration = None, soa= None, smooth = True, sigma_smoothing = (1,1), ax = None,
+def plot_population_heatmap(plot_matrix, time_edges, stimulus_duration = None, soa= None, smooth = True, sigma_smoothing = (0, 1), ax = None,
                             vmin = None, vmax = None, t0_color = "white", shading = True, alpha_shading = 0.1, legend_bar = True, label_legend_bar = "Firing rate"):
     """
     Plots time (relative to stimulus onset) on x, unit ids (sorted as specified in get_population_heatmap_data) on y, firing rate as color.
@@ -367,7 +367,7 @@ def plot_population_heatmap(plot_matrix, time_edges, stimulus_duration = None, s
     time_edges
     stimulus_duration
     smooth: bool (default: True)
-    sigma_smoothing: tuple (default: (1,1))
+    sigma_smoothing: tuple (default: (0, 1))
     ax
     vmin
         Clips colormap, values below vmin are shown in same color as vmin
