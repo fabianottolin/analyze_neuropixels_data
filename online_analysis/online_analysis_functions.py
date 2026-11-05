@@ -5,6 +5,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import pynapple as nap
 import spikeinterface.full as si
+import seaborn as sns
 from scipy.stats import ttest_rel
 from scipy.ndimage import gaussian_filter1d
 from statsmodels.stats.multitest import fdrcorrection
@@ -196,9 +197,10 @@ class OnlineAnalysis:
         # TODO: only add last if pick oddball pair is True
         # TODO: option to not weigh heatmap by SNR, show pure
         # TODO: option to overlay second plot on first plot, color significant channels pink (e.g.: "#fc0398", "#f83687", "#FC1494", see which one is most salient)
+        # TODO: sharey for axes 0 & 1
         log_fqs = np.log2(self.unique_fqs / 1000)
-        fig, axes = plt.subplots(len(self.results), 3, figsize=(15, 4.5 * len(self.results)), squeeze=False)
-        for (probe, probe_result), ax in zip(self.results.items(), axes):
+        for probe, probe_result in self.results.items():
+            fig, ax = plt.subplots(1, 3, figsize=(15, 4.5))
             depth = self.depth[probe][probe_result["channels"]]
             tuning_matrix = probe_result["tuning_matrix"]
             order = np.argsort(depth)
@@ -208,10 +210,10 @@ class OnlineAnalysis:
                 weights = np.ones_like(probe_result["weights"])
   
             ax[0].imshow((tuning_matrix * weights)[:, order].T, aspect = "auto", origin = "lower", cmap = tuning_cmap, extent=[log_fqs[0] - .125, log_fqs[-1] + .125, depth.min(), depth.max()])
-            ax[0].set(title=f"{self.labels[probe]} tuning" + ("(weighted by channel SNR, " if weigh_by_SNR else "(") + f"{len(probe_result['channels'])} channels)", ylabel="Depth from tip (µm)")
+            ax[0].set(title=f"Tuning" + (" (weighted by channel SNR, " if weigh_by_SNR else " (") + f"{len(probe_result['channels'])} channels)", ylabel="Depth from tip (µm)")
       
             ax[1].scatter(log_fqs[tuning_matrix.argmax(axis = 0)], depth, s = 10, color = np.where(probe_result["significant"], significant_channel_color, "lightgrey"))
-            ax[1].set(title=f"{self.labels[probe]} best frequency per channel", ylabel="Depth from tip (µm)")
+            ax[1].set(title=f"Best frequency per channel", ylabel="Depth from tip (µm)")
             ax[1].legend(handles=[Line2D([0], [0], marker="o", color="w", markerfacecolor="lightgrey", markersize=6, label="No significant\nresponses to sound")], bbox_to_anchor=(1, 1),
                          loc="upper right", frameon = False)
 
@@ -219,9 +221,13 @@ class OnlineAnalysis:
             if self.oddball_pair is not None:
                 is_chosen_frequency = np.isin(self.unique_fqs, self.oddball_pair)
                 ax[2].bar(log_fqs[is_chosen_frequency], probe_result["population_tuning"][is_chosen_frequency], width=0.2, color = significant_channel_color)
-            ax[2].set(title=f"{self.labels[probe]} " + ("SNR-weighted " if weigh_by_SNR else "") + "population tuning" + ("\n(chosen pair highlighted)" if self.oddball_pair is not None else ""),
+            ax[2].set(title=("SNR-weighted " if weigh_by_SNR else "") + "population tuning" + ("\n(chosen oddball pair highlighted)" if self.oddball_pair is not None else ""),
                         ylabel="Mean fraction of channel maximum")
 
             for a in ax:
                 a.set_xticks(log_fqs[::4]); a.set_xticklabels([f"{fq/1000:g}" for fq in self.unique_fqs[::4]]); a.set_xlabel("Frequency (kHz)")
-        plt.tight_layout(); plt.show()
+
+            fig.suptitle(f"{self.labels[probe]}")
+            sns.despine()
+            fig.tight_layout()
+            plt.show()
