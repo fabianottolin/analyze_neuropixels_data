@@ -27,7 +27,7 @@ def lfp_outside_channel_detection(recording, plot = False, output = None, method
 
     match method:
         case "ibl":
-            channel_labels, computed_features = detect_outside_channels_batched(lf_recording, detection_function = detect_bad_channels, **kwargs)
+            channel_labels, computed_features = detect_outside_channels_batched(lf_recording, detection_function = detect_bad_channels, **kwargs) # TODO: finalize changes
     
     outside_indices = np.where(channel_labels == 3)[0]
     outside_channel_ids = recording.get_channel_ids()[outside_indices]
@@ -61,9 +61,13 @@ def remove_manually_selected_channels(recording, plot = True, output = None):
 
     if outside_boundary_probe == "missing":
         raise ValueError(f"No manually selected channels found for {output.recording_identifier} in {filepath}. Please do manual selection first or change processing parameters!")
-        
-    outside_channel_ids = recording.get_channel_ids()[outside_boundary_probe:] # get_channel_ids() -> starts with ap0
-    recording_without_outside_channels = recording.remove_channels(outside_channel_ids)
+
+    if outside_boundary_probe is not None:
+        outside_channel_ids = recording.get_channel_ids()[outside_boundary_probe:] # get_channel_ids() -> starts with ap0
+        recording_without_outside_channels = recording.remove_channels(outside_channel_ids)
+    else:
+        print(f"According to manual selection {output.recording_identifier} has no outside channels. No channels will be removed.")
+        recording_without_outside_channels = recording
 
     if plot:
         from ibldsp.voltage import spikeglx

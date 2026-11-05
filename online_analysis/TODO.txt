@@ -1,0 +1,4 @@
+# add more sophisticated methods
+    # live spike sorting
+
+# proper live reading

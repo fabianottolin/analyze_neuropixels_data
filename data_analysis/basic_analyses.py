@@ -18,7 +18,7 @@ from statsmodels.stats.multitest import multipletests
 from statsmodels.stats.contingency_tables import mcnemar
 from dataclasses import dataclass
 
-from utilities import *
+from .utilities import *
 
 
 def extract_triggers_from_analogue(raw_recording: Path, trigger_channels: dict, thresholds: Literal["median"] = "median", threshold_std = 2):
@@ -95,7 +95,7 @@ def align_triggers(trigger_times: dict, interpolant):
     return triggers_aligned
 
 
-def sync_triggers_and_recording(recording: Path, trigger_times: dict, recording_software: str = "spikeGLX"):
+def sync_triggers_and_recording(recording: Path, trigger_times: dict, recording_software: str = "spikeGLX", online_analysis = False):
     """
     Synchronizes trigger times to repective probe sync channels.
 
@@ -105,6 +105,7 @@ def sync_triggers_and_recording(recording: Path, trigger_times: dict, recording_
         Keys are trigger types, values array of trigger times in seconds
         Also allows passing list of dicts (e.g.: [onset_times, offset_times])
     recording_software: str (default: "spikeGLX")
+    recording
 
     ------ Returns ------
     triggers_synced: dict
@@ -131,6 +132,12 @@ def sync_triggers_and_recording(recording: Path, trigger_times: dict, recording_
         channel = stream.get_traces(channel_ids = [channel_id]).squeeze()
         sync_pulse_times[stream_id] = get_trigger_times(channel, stream.get_sampling_frequency(), mode="onset")
 
+    if online_analysis: # when analysis is done online, the channels are read at different times (-> differ in length), therefore need to truncate to shortest length
+        n_common = min(len(timepoint) for timepoint in sync_pulse_times.values())
+        sync_pulse_times = {stream_id: timepoint[:n_common] for stream_id, timepoint in sync_pulse_times.items()}
+        if any(np.abs(timepoint - sync_pulse_times["nidq"]).max() > 0.5 for timepoint in sync_pulse_times.values()): # pulses of the streams must match one-to-one
+            raise ValueError(f"Probe and NIDQ sync pulses do not match.")
+
     match recording_software: # get NIDQ sync channel
         case "spikeGLX":
             NIDQ_sync_channel_time = sync_pulse_times["nidq"]
@@ -151,7 +158,11 @@ def sync_triggers_and_recording(recording: Path, trigger_times: dict, recording_
     return triggers_synced[0] if return_single else triggers_synced
 
 
-def get_synced_trigger_times(raw_recording: Path, trigger_channels: dict, expected_triggers: dict): # RENAME
+
+def get_synced_trigger_times(raw_recording: Path, trigger_channels: dict, expected_triggers: dict, online_analysis = False): 
+    # TODO: RENAME?
+    # TODO: small trigger (data)class? -> would make things way easier, maybe possible to not be as nested?
+    # TODO: make expected trigger optional, print warning that not checked and how many were found
     """
     ------ Parameters ------
     raw_recording: Path
@@ -179,7 +190,7 @@ def get_synced_trigger_times(raw_recording: Path, trigger_channels: dict, expect
     check_trigger_n(trigger_onset_times, expected_triggers)
 
     # sync trigger times to probes
-    trigger_onsets_synced, trigger_offsets_synced = sync_triggers_and_recording(raw_recording, [trigger_onset_times, trigger_offset_times], recording_software="spikeGLX")
+    trigger_onsets_synced, trigger_offsets_synced = sync_triggers_and_recording(raw_recording, [trigger_onset_times, trigger_offset_times], recording_software = "spikeGLX", online_analysis = online_analysis)
 
     triggers_final = reshape_trigger_times(trigger_onsets_synced, trigger_offsets_synced)
 

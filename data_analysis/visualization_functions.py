@@ -14,7 +14,7 @@ from matplotlib.patches import Patch
 from scipy.ndimage import gaussian_filter
 from scipy.optimize import curve_fit
 from typing import Literal
-from basic_analyses import average_PSTH
+from .basic_analyses import average_PSTH
 
 
 def depth_rasterplot(data, alpha = 0.2):

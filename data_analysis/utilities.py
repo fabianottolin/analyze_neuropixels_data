@@ -31,6 +31,8 @@ def load_matlab_data(file: Path, mat_variable_name: str, column_names: list = No
     mat_df = pd.DataFrame(mat_dict)
     
     if column_names is not None:
+        if mat_df.shape[1] != len(column_names):
+            mat_df = mat_df.T
         mat_df.columns = column_names
 
     return mat_df
@@ -118,7 +120,7 @@ def reshape_trigger_times(trigger_onsets_synced, trigger_offsets_synced):
     """
     trigger_times_synced = {}
     for stream_id in trigger_onsets_synced:
-        trigger_times_synced[stream_id] = {trigger_type: pd.DataFrame({
+        trigger_times_synced[get_probe_name(stream_id)] = {trigger_type: pd.DataFrame({
             "onset":  trigger_onsets_synced[stream_id][trigger_type],
             "offset": trigger_offsets_synced[stream_id][trigger_type]}) for trigger_type in trigger_onsets_synced[stream_id]}
     return trigger_times_synced
