@@ -139,6 +139,15 @@ def print_parameter_information(step, step_parameters, spike_sorter=None, curati
             print(f"{"-"*60}\n")
 
 
+def print_unit_count(spike_sorter, sorted_spikes):
+    if isinstance(sorted_spikes, dict): # print unit number per shank
+        print(f"{spike_sorter.capitalize()} found {sum(len(shank_sorting.unit_ids) for shank_sorting in sorted_spikes.values())} units for probe:")
+        for shank_key, shank_sorting in sorted_spikes.items():
+            print(f"    shank {shank_key}: {len(shank_sorting.unit_ids)} units")
+    else:
+        print(f"{spike_sorter.capitalize()} found {len(sorted_spikes.get_unit_ids())} units for probe.")
+
+
 def pre_preprocessing(recording, custom_preprocessing_parameters):
     custom_preprocessing_parameters = copy.deepcopy(custom_preprocessing_parameters) # prevents overwriting original dict
     saturation_parameters = custom_preprocessing_parameters.pop("detect_saturation_periods", None)
@@ -173,8 +182,11 @@ def apply_preprocessing(recording, custom_preprocessing_parameters, output_infor
         
         if step_name in STEPS_WITH_OUTPUT:
             step_parameters["output"] = output_information
-        
-        recording = processing_function(recording, **step_parameters)
+
+        if isinstance(recording, dict) and not step_name.startswith("spike_interface"): # spikeinterface's function handle split recordings automatically
+            recording = {shank_key: processing_function(shank_recording, **step_parameters) for shank_key, shank_recording in recording.items()}
+        else:
+            recording = processing_function(recording, **step_parameters)
 
     return recording
 
@@ -201,11 +213,14 @@ class NeuropixelsData:
         if run_preprocessing:
             raw_recording = si_extractors.read_spikeglx(recording, stream_id=probe) # load recording                
             print(raw_recording)
-            
+
             preprocessing_parameters = pre_preprocessing(raw_recording, preprocessing_parameters)
+            raw_recording = shank_check(raw_recording)
             preprocessed_recording = apply_preprocessing(raw_recording, preprocessing_parameters, output_folder)
 
             # save pre-processed recording as binary file on local drive; needed for kilosort, for other spike sorters may be faster to continue working with recording in memory
+            if isinstance(preprocessed_recording, dict): # split by group
+                preprocessed_recording = si.aggregate_channels(preprocessed_recording) # aggregate back into single recording object to save
             preprocessed_recording.save(folder = output_folder.preprocessing, format="binary", overwrite = overwrite_existing_files) # assign saved_preprocessed_recording if you want to continue directly afterwards
 
         else:
@@ -264,9 +279,10 @@ class NeuropixelsData:
 
         if (overwrite_existing_files or not spike_sorting_exists) and preprocessing_file_exists: # run spike sorting
             saved_preprocessed_recording = si.load(output_folder.preprocessing) # load preprocessed recording
+            saved_preprocessed_recording = shank_check(saved_preprocessed_recording)
             sorted_spikes = si_sorters.run_sorter(sorter_name=spike_sorter, recording=saved_preprocessed_recording, folder = output_folder.sorting_local, remove_existing_folder = overwrite_existing_files, **spike_sorting_parameters) # set other parameters here if different from default sorter parameters, you can pass a full dict with the parameters
             close_logger() # spike interface isnt properly closing kilosort4 logger, necesarry to close it here so data can be copied
-            print(f"{spike_sorter.capitalize()} found {len(sorted_spikes.get_unit_ids())} units for probe.")
+            print_unit_count(spike_sorter, sorted_spikes)
             copy_data(output_folder.sorting_local, output_folder.sorting_final) # copy spike sorting to final folder, delete locally saved spike sorting data
         elif not preprocessing_file_exists:
             print(f"\033[33mWarning: No corresponding preprocessing file could be found, skipping\033[0m\n")
@@ -317,7 +333,8 @@ class NeuropixelsData:
         
         if run_postprocessing and data_exists: # re-create sorting analyzer
             saved_preprocessed_recording = si.load(output_folder.preprocessing) # load preprocessed recording
-            sorted_spikes = si_sorters.read_sorter_folder(output_folder.sorting_final) # load spike sorting data
+            saved_preprocessed_recording = shank_check(saved_preprocessed_recording)
+            sorted_spikes = si.load(output_folder.sorting_final) # load spike sorting data, if multiple shanks automatically loaded as dict
             sorting_analyzer = si.create_sorting_analyzer(sorting=sorted_spikes, recording=saved_preprocessed_recording, format="memory") # sorting analyzer combines recording & sorting object
         elif run_postprocessing and not data_exists: # load sorting analyzer
             print(f"\033[33mLoading existing sorting analyzer\033[0m\n")

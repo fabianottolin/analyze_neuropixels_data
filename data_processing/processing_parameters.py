@@ -11,7 +11,7 @@
             # can be seen in CUSTOM_PREPROCESSING_FUNCTION_MAP (in processing_functions.py))
 preprocessing_configurations = {"kilosort4": {"detect_saturation_periods": {"saturation_threshold_uV": 1200, "diff_threshold_uV": 300}, # NP1.0 saturation_threshold = 1200uV, diff_threshold=300uV/sample; NP2.0 6250uV, 300 (from IBL whitepaper)
                                                   # maybe saturation period detection after outside channel removal better? -> test and compare
-                                              "remove_manually_selected_channels": {"plot": True}, # removes outside channels detected based on LFP
+       # comment back in once implemented!    "remove_manually_selected_channels": {"plot": True}, # removes outside channels detected based on LFP
                                               "spike_interface1": {"highpass_filter": {"freq_min": 300, "filter_order": 3}, # default "freq_min": 300Hz
                                                                  "phase_shift": {}}, # default parameters
                                               "correct_bad_channels": {"method": "coherence+psd"}, # default method -> "coherence+PSD", removes channels outside brain based on AP, interpolates bad channels inside brain

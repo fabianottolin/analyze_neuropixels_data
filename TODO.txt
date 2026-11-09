@@ -1,1 +1,4 @@
 # make proper packages, put utilities shared across subparts in separate file
+    # pyproject.toml -> name, description, dependencies
+        # make sure dependencies for subprojects are the same
+    # src folder / analyze_neuropixels_data / subpackages

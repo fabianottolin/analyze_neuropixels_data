@@ -1,3 +1,66 @@
-# update this
+# refactor!
+# split basic analyses.py into trigger_extraction.py, responsivenes.py, statistics.py, peristimulus.py, etc.!
 
-# split basic analyses into separate parts (trigger extraction, unit_analyses, LFP_analyses)
+# improve data format/input
+# 	- Data analysis -> input args trigger channels & stimulus df/array
+        - function to assign_trigger_identity, then user just needs to put in array/dict of arrays/df of same length of trigger array
+            - insert_triggers where omission first, but make insert triggers a reusable function
+        - getting array in correct shape should be on user end, but provide some helper functions like mat_to_dict etc.
+            - but probably too much work to standardize as data formats may differ a lot
+		- getting stimulus array from mat -> provided mat to df function 
+		- Organize data:
+			- columns: protocol, stimulus, fq, etc.
+			- one row per trigger
+		- So one matlab strict with strict for each trigger type and one strict for variables not per trial (sampling rate etc?)
+		- Function save trial level params, save other params, then assign for every trigger type
+		- Insert omission trigger everywhere where <d+.5*ISI, >1.5*ISI
+		- If you save ISIs you have starts and can check if all played at current distance with tolerance easily
+
+# urgent
+# use data class for psth_data, change in all functions!
+# TODO: change grand mean PSTH calculation
+    # firing_rate_per_unit() --> use groupby level recording to do mean of multiindex and do rec level stats!, this can be reused for grand mean plots
+    # organize df like this (index rec & unit, mean firing rate per unit in bin as value, bins as columns)?
+        # then add function to trandform this into pynapple object (if not already possible natively)
+    u can easily use .pivot() to transform data
+    # somewhere in project it is already structured like this, resue this and improve further!
+# def select_units_from_spikes(spikes, units):
+    # TODO: establish this in all functions, better for reusability than always filtering explicitly?
+        # add units = None & functions to functions taking spikes as input
+    # if missing := set(units) - set(spikes.index):
+     #   raise ValueError(f"Some unit ids were not found in spike data: {missing}")
+    # return spikes[list(units)]
+# enable direct arrays & dfs be passed to plotting functions (e.g.: response scatterplot)
+    # via def _resolve(df, value):
+    """
+    -> input can be df & column names or arrays
+    """
+    if isinstance(value, str):
+        if df is None or value not in df:
+            raise KeyError(f"Column '{value}' not found in scatterplot_df")
+        return df[value]
+    return value
+
+
+# do before finalizing analyses:
+# fix that when calling plot mean psth in loops shading is overlayed multiple times!
+    # either explicitly in every loop or sth like ax._stimulus_plotted = True and check
+# add option to print for all plots where not obvious (e.g.: mean psths)
+# write aggregate data wrapper you can use for all the single recording collection functions you have
+    # average by unit vs by recording
+# recording level quality metrics!!!
+# TODO: dont smooth SEM in PSTH but re-calculate!
+
+
+# do eventually
+# add description of ideal data structure & groupby apply functionality to readme !!!
+# save as .nwb format !!!
+
+
+# goal for package -> faster data processing, make as low level as possible to get trigger times with correct labels
+    # input information required for automatic checks, rest done automatically, input_type = "matlab struct", "Bpod_raw_data, "Bpod_custom_data"
+    # subsequent improvements on each experiment iteration
+    # ideally just input file locations and automatically gives pynapple data for events and units
+        # data_to_process.raw, then merge based on user inputs, use pd to automatically fill in all info from structs
+        # then .select() or .drop() to remove irrelevant
+    # get_trigger_data() function (or object?) with all required info at initialization, returns specifed triggers

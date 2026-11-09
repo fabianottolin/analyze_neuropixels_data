@@ -29,8 +29,8 @@ all in one vs single steps (more details below)
 ### Outputs
 The code creates the following folder structure to save the final outputs
 
-## Methods to process data
-### NeuropixelsData class
+### Methods to process data
+#### NeuropixelsData class
 describe class, below description of methods
 
 #### Standalone processing steps
@@ -68,7 +68,7 @@ Estimates frequency tuning of a running recording
 
 
 ## Data analysis
-
+This contains functions for analyzing the processed data, basic plots (e.g.: PSTHs, heatmaps, etc.), and statistical tests
 
 ## Put in correct place above
 processing_parameters.py

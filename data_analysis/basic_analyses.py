@@ -63,7 +63,7 @@ def build_sync_channel_dict(recording: Path, recording_software: str = "spikeGLX
     match recording_software:
         case "spikeGLX":
             for probe_i in range(len(check_streams(recording, ".ap-SYNC"))):
-                sync_channel_dict[f"imec{probe_i}.ap-SYNC"] = f"imec{probe_i}.ap#SY0"
+                sync_channel_dict[f"imec{probe_i}.ap-SYNC"] = f"imec{probe_i}.ap#SY0" # TODO: key by probe name only?
             sync_channel_dict["nidq"] = "nidq#XD0"
         case _:
             raise ValueError(f"Recording software {recording_software} is unknown, please choose from: 'spikeGLX' or add support.")
@@ -163,6 +163,8 @@ def get_synced_trigger_times(raw_recording: Path, trigger_channels: dict, expect
     # TODO: RENAME?
     # TODO: small trigger (data)class? -> would make things way easier, maybe possible to not be as nested?
     # TODO: make expected trigger optional, print warning that not checked and how many were found
+    # TODO: add option to only sync one probe in multi-probe recordings, sync_probe = "all" default, alternatively str or list if not list make []
+    # TODO: in muli-probe recordings also sync probes to one another?
     """
     ------ Parameters ------
     raw_recording: Path

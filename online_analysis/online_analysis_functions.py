@@ -1,4 +1,4 @@
-# functions for online analyses
+### functions for online analyses ###
 
 import psutil
 import numpy as np
@@ -15,12 +15,20 @@ from spikeinterface.sortingcomponents.peak_detection import detect_peaks
 
 import sys; sys.path.insert(0, str(Path.cwd().parent)) # TODO: make other parts proper modules then remove this hack
 from data_analysis.basic_analyses import get_synced_trigger_times, firing_rate_per_trial
-from data_analysis.utilities import load_matlab_data, check_streams
-
+from data_analysis.utilities import check_streams
 
 def determine_optimal_n_jobs(): # HACK: fix environemnt import issue instead and reuse the function in data_processing/utility_functions.py
     physical_cores = psutil.cpu_count(logical=False) # n_jobs should match physical cores
     return max(1, int(0.75*physical_cores)) # leave 25% of cores for system processes
+
+
+def shank_check(recording): # HACK: prevents importing from data_processing functions (no torch in this environment), fix issue and import properly from data_processing/utility_functions.py
+    if (group_n := len(np.unique(recording.get_channel_groups()))) > 1:
+        print(f"{group_n} shanks detected. Processing each shank independently...")
+        if "split_by_property" in recording.get_annotation_keys(): # re-aggregated recording was saved before
+            recording.delete_annotation("split_by_property")
+        return recording.split_by("group")
+    return recording
 
 
 class OnlineAnalysis:
@@ -40,7 +48,7 @@ class OnlineAnalysis:
             self.region = region_dict
         else:
             self.region = {}
-        self.labels = {probe: f"{probe} ({region_dict[probe]})" if probe in region_dict else probe for probe in self.streams}
+        self.labels = {probe: f"{probe} ({self.region[probe]})" if probe in self.region else probe for probe in self.streams}
 
         self.si_job_kwargs = {"n_jobs": determine_optimal_n_jobs(), "chunk_duration": "1s", "progress_bar": True}
 
@@ -59,7 +67,7 @@ class OnlineAnalysis:
             print(f"No expected_triggers specified, using length of trial arrays (n = {expected_triggers}).")
         elif isinstance(expected_triggers, int):
             expected_triggers = {"stimulus": expected_triggers}
-        trigger_times = get_synced_trigger_times(self.recording_folder, self.trigger_channels, expected_triggers, online_analysis = True)
+        trigger_times = get_synced_trigger_times(self.recording_folder, self.trigger_channels, expected_triggers, online_analysis = True) # TODO: currently this loads/syncs all probes available, even if self.streams != "all", maybe add default argument to function that only picks one probe (pritn syncing to probe imec x)
         print("Triggers synchronised to probe stream(s).")
         self.stimulus_times = {probe: np.asarray(trigger_times[probe]["stimulus"]["onset"][slice(first_trigger, last_trigger)]) for probe in self.streams.keys()}
         assert all(len(onset) == len(trials_fqs) == len(trial_dBs) and np.all(np.diff(onset) > 0) for onset in self.stimulus_times.values()), "Trigger count or timing mismatch"
@@ -111,20 +119,32 @@ class OnlineAnalysis:
             assert f1 <= raw_recording.get_num_samples(), f"{probe}: FRA not fully written to disk yet"
             raw_recording = raw_recording.frame_slice(f0, f1)
 
+            # check for multiple probe shanks
+            raw_recording = shank_check(raw_recording)
+
             # pre-processing
             preprocessed_rec = si.bandpass_filter(raw_recording, freq_min=300, freq_max=6000)
             preprocessed_rec = si.common_reference(preprocessed_rec, reference="global", operator="median")
 
             # per channel peak detection based on threshold crossing
-            peaks = detect_peaks(preprocessed_rec, method = "by_channel", method_kwargs = method_kwargs, job_kwargs = self.si_job_kwargs)
-            crossing_times = (peaks["sample_index"] + f0) / fs
-            crossing_channels = peaks["channel_index"]
-            order = np.lexsort((crossing_times, crossing_channels)) # sort by channel first, then time
-            crossing_times, crossing_channels = crossing_times[order], crossing_channels[order]
-            channel_borders = np.flatnonzero(np.diff(crossing_channels)) + 1
-            spikes[probe] = nap.TsGroup({int(channel_id): nap.Ts(peak_times) for channel_id, peak_times in zip(crossing_channels[np.r_[0, channel_borders]], np.split(crossing_times, channel_borders))})
-            depth[probe] = preprocessed_rec.get_channel_locations()[:, 1] # y location in µm from tip
-            print(f"{self.labels[probe]}: {len(crossing_times)} threshold crossings on {len(spikes[probe])} channels")
+            recording_dict = preprocessed_rec if isinstance(preprocessed_rec, dict) else {None: preprocessed_rec} # handle multishank probes
+            for shank_id, shank_recording in recording_dict.items():
+                if shank_id is not None:
+                    shank = f"{probe}_shank_{shank_id}"
+                    self.stimulus_times[shank] = self.stimulus_times[probe]
+                    self.labels[shank] = f"{self.labels[probe]} (shank {shank_id})"
+                else:
+                    shank = probe
+              
+                peaks = detect_peaks(shank_recording, method = "by_channel", method_kwargs = method_kwargs, job_kwargs = self.si_job_kwargs)
+                crossing_times = (peaks["sample_index"] + f0) / fs
+                crossing_channels = peaks["channel_index"]
+                order = np.lexsort((crossing_times, crossing_channels)) # sort by channel first, then time
+                crossing_times, crossing_channels = crossing_times[order], crossing_channels[order]
+                channel_borders = np.flatnonzero(np.diff(crossing_channels)) + 1
+                spikes[shank] = nap.TsGroup({int(channel_id): nap.Ts(peak_times) for channel_id, peak_times in zip(crossing_channels[np.r_[0, channel_borders]], np.split(crossing_times, channel_borders))})
+                depth[shank] = shank_recording.get_channel_locations()[:, 1] # y location in µm from tip
+                print(f"{self.labels[shank]}: {len(crossing_times)} threshold crossings on {len(spikes[shank])} channels")
 
         return spikes, depth
 
@@ -150,8 +170,8 @@ class OnlineAnalysis:
             print(f"Using all {len(self.trial_dBs)} trials.")
 
         self.results = {}
-        for probe, spikes in self.spikes.items():
-            trials = nap.Ts(self.stimulus_times[probe])
+        for shank, spikes in self.spikes.items():
+            trials = nap.Ts(self.stimulus_times[shank])
             response_rates = firing_rate_per_trial(spikes, trials, response_window).values
             baseline_rates = firing_rate_per_trial(spikes, trials, baseline_window).values
 
@@ -171,11 +191,11 @@ class OnlineAnalysis:
             else:
                 weights = significant.astype(float)
 
-            self.results[probe] = dict(channels = np.asarray(spikes.index), tuning_matrix = tuning_matrix, significant = significant, weights = weights,
+            self.results[shank] = dict(channels = np.asarray(spikes.index), tuning_matrix = tuning_matrix, significant = significant, weights = weights,
                             population_tuning = (tuning_matrix * weights).sum(axis = 1) / max(weights.sum(), 1e-9)) # SNR-weighted sum across channels, normalized by total weight
 
-        for probe, probe_result in self.results.items():
-            print(f"{self.labels[probe]}: {probe_result['significant'].sum()}/{len(probe_result['significant'])} channels significant responses to sounds\n"
+        for shank, probe_result in self.results.items():
+            print(f"{self.labels[shank]}: {probe_result['significant'].sum()}/{len(probe_result['significant'])} channels significant responses to sounds\n"
                 f"Population peak response at {self.unique_fqs[probe_result['population_tuning'].argmax()]:.0f}Hz")
 
         return self.results
@@ -199,35 +219,35 @@ class OnlineAnalysis:
         # TODO: option to overlay second plot on first plot, color significant channels pink (e.g.: "#fc0398", "#f83687", "#FC1494", see which one is most salient)
         # TODO: sharey for axes 0 & 1
         log_fqs = np.log2(self.unique_fqs / 1000)
-        for probe, probe_result in self.results.items():
+        for shank, shank_result in self.results.items():
             fig, ax = plt.subplots(1, 3, figsize=(15, 4.5))
-            depth = self.depth[probe][probe_result["channels"]]
-            tuning_matrix = probe_result["tuning_matrix"]
+            depth = self.depth[shank][shank_result["channels"]]
+            tuning_matrix = shank_result["tuning_matrix"]
             order = np.argsort(depth)
             if weigh_by_SNR:
-                weights = np.clip(probe_result["weights"] / max(np.percentile(probe_result["weights"], 95), 1e-9), 0, 1)
+                weights = np.clip(shank_result["weights"] / max(np.percentile(shank_result["weights"], 95), 1e-9), 0, 1)
             else:
-                weights = np.ones_like(probe_result["weights"])
+                weights = np.ones_like(shank_result["weights"])
   
             ax[0].imshow((tuning_matrix * weights)[:, order].T, aspect = "auto", origin = "lower", cmap = tuning_cmap, extent=[log_fqs[0] - .125, log_fqs[-1] + .125, depth.min(), depth.max()])
-            ax[0].set(title=f"Tuning" + (" (weighted by channel SNR, " if weigh_by_SNR else " (") + f"{len(probe_result['channels'])} channels)", ylabel="Depth from tip (µm)")
+            ax[0].set(title=f"Tuning" + (" (weighted by channel SNR, " if weigh_by_SNR else " (") + f"{len(shank_result['channels'])} channels)", ylabel="Depth from tip (µm)")
       
-            ax[1].scatter(log_fqs[tuning_matrix.argmax(axis = 0)], depth, s = 10, color = np.where(probe_result["significant"], significant_channel_color, "lightgrey"))
+            ax[1].scatter(log_fqs[tuning_matrix.argmax(axis = 0)], depth, s = 10, color = np.where(shank_result["significant"], significant_channel_color, "lightgrey"))
             ax[1].set(title=f"Best frequency per channel", ylabel="Depth from tip (µm)")
             ax[1].legend(handles=[Line2D([0], [0], marker="o", color="w", markerfacecolor="lightgrey", markersize=6, label="No significant\nresponses to sound")], bbox_to_anchor=(1, 1),
                          loc="upper right", frameon = False)
 
-            ax[2].bar(log_fqs, probe_result["population_tuning"], width=0.2, color="lightgrey")
+            ax[2].bar(log_fqs, shank_result["population_tuning"], width=0.2, color="lightgrey")
             if self.oddball_pair is not None:
                 is_chosen_frequency = np.isin(self.unique_fqs, self.oddball_pair)
-                ax[2].bar(log_fqs[is_chosen_frequency], probe_result["population_tuning"][is_chosen_frequency], width=0.2, color = significant_channel_color)
+                ax[2].bar(log_fqs[is_chosen_frequency], shank_result["population_tuning"][is_chosen_frequency], width=0.2, color = significant_channel_color)
             ax[2].set(title=("SNR-weighted " if weigh_by_SNR else "") + "population tuning" + ("\n(chosen oddball pair highlighted)" if self.oddball_pair is not None else ""),
                         ylabel="Mean fraction of channel maximum")
 
             for a in ax:
                 a.set_xticks(log_fqs[::4]); a.set_xticklabels([f"{fq/1000:g}" for fq in self.unique_fqs[::4]]); a.set_xlabel("Frequency (kHz)")
 
-            fig.suptitle(f"{self.labels[probe]}")
+            fig.suptitle(f"{self.labels[shank]}")
             sns.despine()
             fig.tight_layout()
             plt.show()

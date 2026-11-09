@@ -1,4 +1,11 @@
+# add option to pre-select recording seconds
+    # note in spikeglx before start, after end
+    # this way FRA doesn't need to be in beginning for fast analysis
+    # input load_recording_section = (start, end) or None/False to load entire recording
+
 # add more sophisticated methods
     # live spike sorting
 
-# proper live reading
+# TODO: check what plots look like for recording that has outside channels? (outside channels should simply be non-significant)
+
+# add tuning analyses for other stimulus classes (e.g.: visual grating stimuli)

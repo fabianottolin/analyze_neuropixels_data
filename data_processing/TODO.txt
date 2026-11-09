@@ -1,12 +1,26 @@
 ## high priority ##
-- implement raw data quality metrics!
 - implement option to split_by for multiple shanks/regions
 	- do automatically for NP2.0
+	- automatically detect shank number -> helper funbction for this
+	- then preprocess by channel group
+		- split
+	- aggreagate_channels to recombine after preprocessing
+	- dredge drift correction per shank
+	- spike sorting then
+	- curation?
+	- manual outside channel detection
+		- per shank, not so urgent, likely most inside anyways
+		- same for LFP based outside channel detection
+	- implement multishank support for manual outside channel detection
+
+
+- implement raw data quality metrics!
 - fix detect outside channels batched
 - save information about interpolated channels somewhere!
 - add visual overview of quality metrics
 
 ## regular ##
+- delete entire folder after successfullz copied to final folder (vs. just contents)
 - add error to manual channel detection if subset not in selected
 - write check if all data exists for certain probe and skip if overwrite is false in run_processing function
 	- prevents separate checks for all steps
@@ -28,6 +42,9 @@
 - option to read pre-processed recording from final drive in postprocessing?
 - after curation -> visualization & QC -> result collection -> NWB packaging
 - make lfp function usable at other places in pipeline, maybe all annotations = true when loading raw is enough so you later have access to stream info etc.
+- add option to run spike sorting across shanks (currently done separately per shank)
+	- does this lead to false replication?
+- document custom functions better in README.md
 
 ## mid-term/before next experiments ##
 - make possible to launch manual outside channel detection if delete_manually_slected called from pipeline and no data found

@@ -2,12 +2,13 @@
 
 # imports
 import torch
-from pathlib import Path
-import spikeinterface.extractors as si_extractors
 import shutil
 import filecmp
 import psutil
 import json
+import spikeinterface.extractors as si_extractors
+import numpy as np
+from pathlib import Path
 from typing import Literal
 
 # functions
@@ -59,6 +60,15 @@ def check_probe_n(recording_path, stream_name: Literal[".ap", ".ap-SYNC", ".lf"]
     streams = [stream for stream in stream_names if stream.endswith(stream_name)]
     if verbose: print(f"{len(streams)} probe(s) found")
     return streams
+
+
+def shank_check(recording):
+    if (group_n := len(np.unique(recording.get_channel_groups()))) > 1:
+        print(f"{group_n} shanks detected. Processing each shank independently...")
+        if "split_by_property" in recording.get_annotation_keys(): # re-aggregated recording was saved before
+            recording.delete_annotation("split_by_property")
+        return recording.split_by("group")
+    return recording
 
 
 def is_folder_with_files(folder): # returns boolean
