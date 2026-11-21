@@ -126,7 +126,7 @@ def check_free_space(folder: Path, required_space): # checks if there is enough 
     free_space_gb = usage.free / (1024 ** 3) # convert bytes to GB
     if free_space_gb < required_space:
         raise RuntimeError(f"Not enough free space in {folder}. Required: {required_space} GB, Available: {free_space_gb:.2f} GB.\n"
-                           "If you are using neuropixels_data.run_preprocessing() on many files, consider using neuropixels_data.run_processing_pipeline() with delete_preprocessing_data = True instead.\n")
+                           "If you are using neuropixels_data.run_preprocessing() on many files, consider using neuropixels_data.run_processing_pipeline() with handle_preprocessed_recording = 'delete' or 'copy' instead.\n")
     
 
 def determine_optimal_n_jobs():
@@ -181,6 +181,7 @@ class OutputPaths:
         self.final_output_folder = final_output_folder  
         self.preprocessing = local_output_folder/"recordings_preprocessed"/recording/probe
         self.figures_folder = final_output_folder/"figures"
+        self.lfp_folder = final_output_folder/"LFP"/f"LFP_{recording}"
         
         if spike_sorter is not None:
             self.sorting_local = local_output_folder/"recordings_spike_sorted"/recording/probe/spike_sorter

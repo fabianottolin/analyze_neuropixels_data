@@ -53,13 +53,21 @@ def show_outside_channels(raw_recording, outside_boundary, xfeats, detection_met
     return fig, ax
 
 
-def curation_plot(sorting_analyzer, curation_method, curation_labels, output_folder):
-    curation_plot = si_widgets.plot_unit_labels(sorting_analyzer, curation_labels, ylims=(-300, 100))
-    curation_plot.figure.suptitle(f"{curation_method} label")
-    plt.show()
-    filepath = output_folder.figures_folder/f"curation_{curation_method}"/f"{output_folder.recording_identifier}_curation.png"
-    filepath.parent.mkdir(parents=True, exist_ok=True)
-    curation_plot.figure.savefig(filepath, dpi=300)
-    print(f"Figure saved under '{filepath}'")
 
-    # if method bombcell theres more plots I could add in future
+def curation_plots(sorting_analyzer, curation_method, curation_labels, curation_thresholds, output_folder):
+    waveform_plot = si_widgets.plot_unit_labels(sorting_analyzer, curation_labels, ylims=(-300, 100))
+    waveform_plot.figure.suptitle(f"{curation_method} label ({output_folder.recording_identifier})")
+    plt.show()
+
+    qm_histogram_plots = si_widgets.plot_metric_histograms(sorting_analyzer, curation_thresholds, figsize=(15, 10))
+    qm_histogram_plots.figure.suptitle(f"{curation_method} thresholds ({output_folder.recording_identifier})")
+    plt.show()
+
+    # if curation_method == "bombcell":
+    #     si_widgets.plot_bombcell_labels_upset(sorting_analyzer, unit_labels=curation_labels, thresholds=curation_thresholds, unit_labels_to_plot = ["noise", "mua"])
+
+    filepath = output_folder.figures_folder/f"curation_{curation_method}"
+    (filepath/"thresholds").mkdir(parents=True, exist_ok=True)
+    waveform_plot.figure.savefig(filepath/f"{output_folder.recording_identifier}_curation_waveforms.png", dpi=300)
+    qm_histogram_plots.figure.savefig(filepath/"thresholds"/f"{output_folder.recording_identifier}_curation_histograms.png", dpi=300)
+    print(f"Figures saved under '{filepath}'")

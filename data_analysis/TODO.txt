@@ -40,6 +40,7 @@
             raise KeyError(f"Column '{value}' not found in scatterplot_df")
         return df[value]
     return value
+# improve trigger extraction, make faster!
 
 
 # do before finalizing analyses:
