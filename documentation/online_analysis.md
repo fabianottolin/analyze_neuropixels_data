@@ -1,6 +1,10 @@
-## Online analysis
+# Online analysis
 Estimates frequency tuning of a running recording
-Wait for probe to settle --> start recording --> online BF determination --> select BF for other protocols
+
+## Frequency tuning
+Wait for probe to settle --> start recording --> play protocol containing different frequencies --> online BF determination --> select stimuli for recording session.
+
+Ideally play FRA protocol to estimate the best frequency of the population.
 
 1) Load the trial frequencies (and dB levels) from your sequence, then create OnlineAnalysis object with recording folder, stimulus trigger channel, streams to analyze (e.g.: "imec0.ap") and an optional region_dict for plot labels.
 2) Call get_stimulus_information(), which syncs triggers to the probe clock and checks that the trigger count matches the number of trials.

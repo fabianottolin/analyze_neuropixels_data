@@ -14,10 +14,14 @@ Contains separate modules:
 
 These modules are designed to be used in this order, but can also be run independently.
 
-# Overview of main functions of the modules
-## Online analysis
+## Overview of main functions of the modules
+### Online analysis
+This module enables estimating the tuning of the population recorded from live.
+Currently only works with SpikeGLX.
 
-## Data processing
+Detailed documentation of the online analysis module can be found [here](documentation/online_analysis.md).
+
+### Data processing
 User inputs settings for the different processing steps in processing_parameters.py, the pipeline is then run via NeuropixelsData class (see Neuropixels_data_processing.ipynb).
 
 The main methods of the NeuropixelsData class are:
@@ -29,9 +33,9 @@ The main methods of the NeuropixelsData class are:
 Alternatively, all processing steps can be run in order via .run_processing_pipeline().
     This is advantageous for memory allocation if processing multiple recordings in a loop.
 
-Detailed documentation can be found here: [data processing](documentation/data_processing.md)
+Detailed documentation of the data processing module can be found [here](documentation/data_processing.md).
 
-## Data analysis
+### Data analysis
 Functionality:
 Extract triggers (user has to provide trigger channels)
 Assign trigger identity (user has to provide pd.DataFrames with stimulus metadata)
@@ -45,8 +49,11 @@ Functions available to analyze the data include:
 - plot_heatmap()
 - statistical tests
 
-Detailed documentation  can be found here: [data analysis](documentation/data_analysis.md)
+Detailed documentation of the data analysis module can be found [here](documentation/data_analysis.md).
 
-## Histology
+### Histology
+Not implemented yet
+
+Detailed documentation of the histology module can be found [here](documentation/histology.md).
 
 
