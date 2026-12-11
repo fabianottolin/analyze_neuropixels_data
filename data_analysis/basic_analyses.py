@@ -1,237 +1,38 @@
 ### basic analyses functions ###
 ## code so that u can reuse the functions for future projects given sorting_analyzer
 
-from urllib import response
-
 import numpy as np
-import spikeinterface.extractors as si_extractors
 import spikeinterface as si
 import pandas as pd
 import pynapple as nap
-from pathlib import Path
 from typing import Literal
-from scipy.interpolate import interp1d
-from scipy.stats import wilcoxon, chi2, friedmanchisquare, sem
-from scipy.ndimage import gaussian_filter1d
-from scipy.signal import find_peaks
-from statsmodels.stats.multitest import multipletests
-from statsmodels.stats.contingency_tables import mcnemar
-from dataclasses import dataclass
+from scipy.stats import sem
 
 from .utilities import *
+from .data_classes import PeristimulusData
 
 
-def extract_triggers_from_analogue(raw_recording: Path, trigger_channels: dict, thresholds: Literal["median"] = "median", threshold_std = 2):
+def get_baseline_trials(trials_of_interest, all_trials, n_preceding): # rename get_relative_trials, then n_relative -> negative or positive? 
     """
-    Returns triggers in binary format (0 off, 1 on) for each trigger type specified in trigger_channels
-
-    ------ Parameters ------
-    raw_recording: Path
-    trigger_channels: dict
-        dictionary containg trigger types as keys and corresponding NIDQ channel_ids as values, defined in parameters.py
-    thresholds: Literal["median"] (default: "median")
-    threshold_std: float (default: 2)
-
-    ------ Returns ------
-    triggers_dict: dict
-        Keys trigger types, values binary arrays where 1 if trigger signal > threshold
-    nidq_sampling_rate: float
+    Returns nap.IntervalSet of trials of interest and n_preceding trials
     """
-
-    nidq_stream = si_extractors.read_spikeglx(raw_recording, stream_id="nidq")
-    triggers_dict = {}
-
-    for trigger_type, channel_id in trigger_channels.items():
-
-        trigger_channel = nidq_stream.get_traces(channel_ids = [channel_id], return_in_uV = True)
-        trigger_channel = ((trigger_channel + abs(trigger_channel.min())) / 1e6).flatten() # set minimum to 0 and transform to volts
-        
-        match thresholds:
-            case "median":
-                threshold = np.median(trigger_channel) + threshold_std*np.std(trigger_channel) # threshold threshold_std stds above median
-            case _:
-                raise ValueError(f"Threshold method {thresholds} not known, please choose from: 'median' or add other method.")
-        
-        triggers_binary = (trigger_channel > threshold).astype(int) # 1 if > threshold, 0 if <= threshold
-        triggers_dict[trigger_type] = triggers_binary
-
-    return triggers_dict, nidq_stream.get_sampling_frequency()
-
-
-def build_sync_channel_dict(recording: Path, recording_software: str = "spikeGLX"): # contains stream names as keys and channel_ids as values
-    sync_channel_dict = {}
-    match recording_software:
-        case "spikeGLX":
-            for probe_i in range(len(check_streams(recording, ".ap-SYNC"))):
-                sync_channel_dict[f"imec{probe_i}.ap-SYNC"] = f"imec{probe_i}.ap#SY0" # TODO: key by probe name only?
-            sync_channel_dict["nidq"] = "nidq#XD0"
-        case _:
-            raise ValueError(f"Recording software {recording_software} is unknown, please choose from: 'spikeGLX' or add support.")
-    return sync_channel_dict
- 
-
-def get_trigger_times(binary_channel, sampling_frequency, mode: Literal["onset", "offset"]): # returns array of trigger onset/offset times
-    match mode:
-        case "onset":
-            binary_channel = np.concatenate([[0], binary_channel]) # this way np.diff returns correct index, also detects if trigger signal already high at t=0
-            transitions = np.where(np.diff(binary_channel) > 0)[0]
-        case "offset":
-            binary_channel = np.concatenate([binary_channel, [0]]) # this way np.diff returns correct index, also detects if trigger signal already high at t=0
-            transitions = np.where(np.diff(binary_channel) < 0)[0]
-    trigger_timestamps = transitions / sampling_frequency
-    return trigger_timestamps
-
-
-def align_triggers(trigger_times: dict, interpolant):
-    """
-    ------ Returns ------
-    triggers_aligned: dict
-        Keys are trigger types, values are arrays of trigger times in seconds aligned to probe sync channel (based on interpolant passed to function).
-    """
-    triggers_aligned = {}
-    for trigger_type, trigger_timestamps in trigger_times.items():
-        triggers_aligned[trigger_type] = interpolant(trigger_timestamps)
+    # TODO: add option to check if some variable matches trial of interest & all preceding trials, add input check_column = None or list or str
+        # maybe add metadata column for block and use that in get mean_baseline_firing_rate
+    idx = np.searchsorted(all_trials.start, trials_of_interest.start)
     
-    return triggers_aligned
+    if not np.allclose(all_trials.start[idx], trials_of_interest.start):
+        raise ValueError("Some trials_of_interest were not found in all_trials.")
+    idx = idx[:, None] - np.arange(n_preceding + 1)   # (n_interest, n_preceding+1)
 
-
-def sync_triggers_and_recording(recording: Path, trigger_times: dict, recording_software: str = "spikeGLX", online_analysis = False):
-    """
-    Synchronizes trigger times to repective probe sync channels.
-
-    ------ Parameters ------
-    recording: Path
-    trigger_times: dict or list of dicts
-        Keys are trigger types, values array of trigger times in seconds
-        Also allows passing list of dicts (e.g.: [onset_times, offset_times])
-    recording_software: str (default: "spikeGLX")
-    recording
-
-    ------ Returns ------
-    triggers_synced: dict
-        Probes as keys and trigger types (as specified in trigger_times dict) as sub-keys with the transformed synced trigger times in seconds as values.
-    """
-    # make trigger times list
-    if isinstance(trigger_times, dict):
-        trigger_times_list = [trigger_times]
-        return_single = True
-    elif isinstance(trigger_times, list):
-        trigger_times_list = trigger_times
-        return_single = False
-    else:
-        raise TypeError("trigger_times must be dict or list of dicts")
-
-    sync_streams = check_streams(recording, ".ap-SYNC", verbose = True) # checks how many probes
-    sync_channel_dict = build_sync_channel_dict(recording, recording_software)
+    if np.any(idx < 0):
+        raise ValueError(f"Negative indices found, please adjust inputs! n_preceding may be too large.")
     
-    sync_pulse_times = {}
+    idx = np.sort(idx.flatten())
+
+    if len(idx) != len(np.unique(idx)):
+        raise ValueError(f"Duplicate indices found.") # TODO: check if this is necessary or if there are cases where this is wanted
     
-    print("Extracting sync pulse times from recording...")
-    for stream_id, channel_id in sync_channel_dict.items():
-        stream = si_extractors.read_spikeglx(recording, stream_id=stream_id)
-        channel = stream.get_traces(channel_ids = [channel_id]).squeeze()
-        sync_pulse_times[stream_id] = get_trigger_times(channel, stream.get_sampling_frequency(), mode="onset")
-
-    if online_analysis: # when analysis is done online, the channels are read at different times (-> differ in length), therefore need to truncate to shortest length
-        n_common = min(len(timepoint) for timepoint in sync_pulse_times.values())
-        sync_pulse_times = {stream_id: timepoint[:n_common] for stream_id, timepoint in sync_pulse_times.items()}
-        if any(np.abs(timepoint - sync_pulse_times["nidq"]).max() > 0.5 for timepoint in sync_pulse_times.values()): # pulses of the streams must match one-to-one
-            raise ValueError(f"Probe and NIDQ sync pulses do not match.")
-
-    match recording_software: # get NIDQ sync channel
-        case "spikeGLX":
-            NIDQ_sync_channel_time = sync_pulse_times["nidq"]
-        case _:
-            raise ValueError(f"Recording software {recording_software} is unknown, please choose from: 'spikeGLX' or add support.")
-
-    triggers_synced = [{} for _ in trigger_times_list]
-
-    for probe_i, stream_id in enumerate(sync_streams): # loop over probes
-        print(f"Syncing trigger times to probe {probe_i+1}/{len(sync_streams)}...")
-
-        sync_onsets_probe = sync_pulse_times[stream_id]
-        interpolant = interp1d(NIDQ_sync_channel_time, sync_onsets_probe, kind='linear', fill_value="extrapolate") # piecewise linear interpolation
-
-        for i, trigger_times in enumerate(trigger_times_list):
-            triggers_synced[i][stream_id] = align_triggers(trigger_times, interpolant)
-
-    return triggers_synced[0] if return_single else triggers_synced
-
-
-
-def get_synced_trigger_times(raw_recording: Path, trigger_channels: dict, expected_triggers: dict, online_analysis = False): 
-    # TODO: RENAME?
-    # TODO: small trigger (data)class? -> would make things way easier, maybe possible to not be as nested?
-    # TODO: make expected trigger optional, print warning that not checked and how many were found
-    # TODO: add option to only sync one probe in multi-probe recordings, sync_probe = "all" default, alternatively str or list if not list make []
-    # TODO: in muli-probe recordings also sync probes to one another?
-    """
-    ------ Parameters ------
-    raw_recording: Path
-    trigger_channels: dict
-    expected_triggers: dict
-        Dict with expected numbers of triggers for each trigger type
-        Key names indicate trigger types and should match key names in trigger_channels dict (which is defined in configurations.py)
-
-    ------ Returns ------
-    triggers_final: dict
-    Keys are probes that trigger times were synced to, values are dicts with trigger types as keys that contain dataframes with onset & offset times
-    -> {"probe_1": {"stimulus_A_triggers": pd.DataFrame with ["onset", "offset"], "stimulus_B_triggers": pd.DataFrame with ["onset", "offset"], ...},
-        "probe_2": {"stimulus_A_triggers": pd.DataFrame with ["onset", "offset"], "stimulus_B_triggers": pd.DataFrame with ["onset", "offset"], ...}, ...}
-    """
-    trigger_onset_times, trigger_offset_times = {}, {}
-    triggers_binary, nidq_fs  = extract_triggers_from_analogue(raw_recording, trigger_channels)
-
-    for trigger_type, binary_stream in triggers_binary.items():
-        trigger_onset_times[trigger_type] = get_trigger_times(binary_stream, nidq_fs, mode="onset")
-        trigger_offset_times[trigger_type] = get_trigger_times(binary_stream, nidq_fs, mode="offset")
-
-        if len(trigger_onset_times[trigger_type]) != len(trigger_offset_times[trigger_type]):
-            raise ValueError(f"Amount of trigger onset & offset times do not match for {trigger_type} triggers. Please check extracted trigger times.")
-   
-    check_trigger_n(trigger_onset_times, expected_triggers)
-
-    # sync trigger times to probes
-    trigger_onsets_synced, trigger_offsets_synced = sync_triggers_and_recording(raw_recording, [trigger_onset_times, trigger_offset_times], recording_software = "spikeGLX", online_analysis = online_analysis)
-
-    triggers_final = reshape_trigger_times(trigger_onsets_synced, trigger_offsets_synced)
-
-    return triggers_final
-
-
-def get_curation_labels(analyzer, curation_method: Literal["bombcell", "simple_thresholds", None] = None):
-    match curation_method:
-        case "bombcell" | "simple_thresholds":
-            return analyzer.sorting.get_property(f"{curation_method}_label")
-        case None:
-            return [None] * len(analyzer.unit_ids)
-        case _:
-            raise ValueError(f"Curation method {curation_method} not recognized.\nPlease choose from: None, bombcell, simple_thresholds")
-
-
-def get_spikes_tsgroup(analyzer, curation_labels: Literal["bombcell", "simple_thresholds", None] = None):
-    """
-    Returns pynapple TsGroup object with unit ids as index, spike times and metadata: depth.
-
-    ------ Parameters ------
-    analyzer: spikeinterface SortingAnalyzer object or path to spikeinterface sorting analyzer object
-    curation_labels: Literal["bombcell", "simple_thresholds", None] (default: None)
-        Curation method whichs labels are included as metadata in the returned TsGroup
-        Select None if you don't want to include curation labels in the metadata
-    """
-    if not isinstance(analyzer, si.SortingAnalyzer):
-        analyzer = si.load(analyzer)
-
-    unit_labels = get_curation_labels(analyzer, curation_labels)
-
-    unit_df = pd.DataFrame({"unit_id": analyzer.unit_ids,
-                    "depth": analyzer.get_extension("unit_locations").get_data()[:, 1], # 1 -> y coordinate
-                    "label": unit_labels,
-                    "spike_times": [analyzer.sorting.get_unit_spike_train(unit, return_times=True, segment_index=0) for unit in analyzer.unit_ids]}) # in seconds
-
-    timestamp_dict = {row["unit_id"]: nap.Ts(row["spike_times"]) for _, row in unit_df.iterrows()} # convert data to dict of Ts objects, keys are unit ids (integer convertible)
-    spikes_group = nap.TsGroup(data = timestamp_dict, metadata=unit_df.set_index("unit_id")[["depth", "label"]])
-    return spikes_group
+    return all_trials[idx]
 
 
 def normalize_unit(normalization_method: Literal["baseline_z-score", "global_z-score", "baseline_subtraction", "max_rate"], mean_rate, baseline_window = None,
@@ -291,23 +92,23 @@ def get_normalized(data_to_normalize, normalization_method, baseline_window = No
     Normalizes peristimulus data
 
     ------ Parameters ------
-    data_to_normalize: dict
+    data_to_normalize: PeristimulusData
         Results of get_peristimulus_data()
         Unit ids as keys, contains mean firing rates (spikes/s) per bin (get_peristimulus_data -> output["mean_rates"])
     normalization_method: str
         See normalize_unit() for options
-    normalization_reference: dict
+    normalization_reference: PeristimulusData or None
         Results of get_peristimulus_data
         Unit ids as keys, contains reference mean firing rates (spikes/s) per bin (get_peristimulus_data -> output["mean_rates"])
     method: str
         See normalize_unit() for options
     """
-    if normalization_reference is not None and data_to_normalize["mean_rates"].keys() != normalization_reference["mean_rates"].keys():
+    if normalization_reference is not None and data_to_normalize.mean_rates.keys() != normalization_reference.mean_rates.keys():
         raise ValueError("data_to_normalize and reference_data don't contain the same unit ids.")
         
     normalized_mean_rates = {}
-    for unit_id, mean_rate in data_to_normalize["mean_rates"].items():
-        reference_rate = None if normalization_reference is None else normalization_reference["mean_rates"][unit_id]
+    for unit_id, mean_rate in data_to_normalize.mean_rates.items():
+        reference_rate = None if normalization_reference is None else normalization_reference.mean_rates[unit_id]
         normalized_rates = normalize_unit(normalization_method, mean_rate, baseline_window, reference_rate)
 
         if normalized_rates is not None:
@@ -345,11 +146,11 @@ def get_peristimulus_data(spikes, stimulus_onsets, window, bin_size = 0.01, verb
         If None, normalization is done within the stimulus_onsets provided.
 
     ------ Returns ------
-    peristimulus_data: dict
-        Peri-stimulus data with keys: "times", "mean_rates"
-        "times": dict with unit ids as keys, contains spike times in window relative to stimulus onsets
-        "mean_rates": dict with unit ids as keys, contains mean firing rates (spikes/s) per bin
-        "normalized_mean_rates": dict with unit ids as keys, contains normalized mean firing rates (z-scored) per bin, only returned if normalization_baseline is provided
+    PeristimulusData
+        Peri-stimulus data with: .times, .mean_rates
+        times: dict with unit ids as keys, contains spike times in window relative to stimulus onsets
+        mean_rates: dict with unit ids as keys, contains mean firing rates (spikes/s) per bin
+        normalized_mean_rates: dict with unit ids as keys, contains normalized mean firing rates (z-scored) per bin, only returned if normalization_baseline is provided
     """
     if isinstance(stimulus_onsets, nap.IntervalSet):
         stimulus_onsets = nap.Ts(stimulus_onsets.start)
@@ -366,10 +167,10 @@ def get_peristimulus_data(spikes, stimulus_onsets, window, bin_size = 0.01, verb
         perievent_mean_rates[unit_id] = mean_rate
         standard_deviations[unit_id] = np.std(perievent_counts / bin_size, axis=1)
 
-    peristimulus_data = {"times": perievent_times, "mean_rates": perievent_mean_rates, "standard_deviations": standard_deviations}
+    peristimulus_data = PeristimulusData(times = perievent_times, mean_rates = perievent_mean_rates, standard_deviations = standard_deviations)
 
     if normalization_method is not None:
-        peristimulus_data["normalized_mean_rates"] = get_normalized(peristimulus_data, normalization_method, normalization_baseline, normalization_reference)
+        peristimulus_data.normalized_mean_rates = get_normalized(peristimulus_data, normalization_method, normalization_baseline, normalization_reference)
 
     return peristimulus_data
 
@@ -445,7 +246,7 @@ def get_fq_heatmap_data(spikes, stimulus_epochs, window, bin_size, fq_metadata_c
         peristimulus_data = get_peristimulus_data(spikes, stimulus_onsets, window=window, bin_size=bin_size, verbose = False)
 
         for unit in spikes.index:
-            plot_matrix[unit].append(peristimulus_data["mean_rates"][unit].values)
+            plot_matrix[unit].append(peristimulus_data.mean_rates[unit].values)
 
     frequencies_log = np.log2(sorted([float(fq) for fq in fqs_played]))
     difference_log = np.diff(frequencies_log)
@@ -522,6 +323,7 @@ def firing_rate_per_trial(spikes, trial_onsets, window):
     Firing rates per trial: nap.Tsd
         Rows are trials (from stimulus onsets), columns are unit ids
     """
+    # TODO: reuse getr spike count per trial here?
     if isinstance(trial_onsets, nap.IntervalSet):
         trial_onsets = nap.Ts(trial_onsets.start)
 
@@ -617,29 +419,6 @@ def spike_count_per_trial(spikes, trial_onsets, window):
     return counts
 
 
-def get_baseline_trials(trials_of_interest, all_trials, n_preceding): # rename get_relative_trials, then n_relative -> negative or positive? 
-    """
-    Returns nap.IntervalSet of trials of interest and n_preceding trials
-    """
-    # TODO: add option to check if some variable matches trial of interest & all preceding trials, add input check_column = None or list or str
-        # maybe add metadata column for block and use that in get mean_baseline_firing_rate
-    idx = np.searchsorted(all_trials.start, trials_of_interest.start)
-    
-    if not np.allclose(all_trials.start[idx], trials_of_interest.start):
-        raise ValueError("Some trials_of_interest were not found in all_trials.")
-    idx = idx[:, None] - np.arange(n_preceding + 1)   # (n_interest, n_preceding+1)
-
-    if np.any(idx < 0):
-        raise ValueError(f"Negative indices found, please adjust inputs! n_preceding may be too large.")
-    
-    idx = np.sort(idx.flatten())
-
-    if len(idx) != len(np.unique(idx)):
-        raise ValueError(f"Duplicate indices found.") # TODO: check if this is necessary or if there are cases where this is wanted
-    
-    return all_trials[idx]
-
-
 def get_mean_baseline_firing_rate(spikes, stimuli, baseline_window, n_preceding_trials):
     """
     Calculates mean firing rate from each n_preceding_trials consecutive trials in stimuli.
@@ -684,220 +463,6 @@ def average_across_conditions(peristimulus_data_list: dict):
     return average_peristimulus_data
 
 
-def wilcoxon_test_responsive(stimulus_onsets, spikes, baseline_window, response_window, alpha = 0.05, alternative="two-sided",
-                             fdr_method = "fdr_bh", n_preceding_trials = None, all_trials = None, **kwargs_wilcoxon): # maybe create spikes_group class and add to that?
-    """
-    Uses Wilcoxon signed-rank test to compare firing rates at baseline (window) and response window
-
-    ------ Parameters ------
-    spikes: pynapple.TsGroup
-    stimulus_onsets: pynapple.Ts or nap.IntervalSet
-    baseline_window: tuple (min, max)
-    response_window: tuple (min, max) or dict {label1: (min, max), label2: (min, max), ...}
-        Using dict enables testing multiple response windows (e.g.: onset, offset, late) in one function call
-        Results will be corrected for multiple comparisons if enabled
-    alpha: float (default: 0.05)
-    alternative: str (default: "two-sided")
-        Significance level for multiple comparisons correction and classification
-    fdr_method: str (default: "fdr_bh")
-        Method for FDR correction, default Benjamini-Hochberg ("fdr_bh"), for other options see statsmodels.stats.multitest.multipletests
-        None to skip FDR correction
-    baseline_preceding_n: int (default: None)
-        Number of preceding trials to use for baseline firing rate calculation.
-        If n>1, the baseline window is the mean of the last n trials before stimulus onset
-    all_trials: pynapple.Ts or nap.IntervalSet (default: None)
-        These trials will be used to get baseline trials and calculate the average baseline firing rate.
-
-    ------ Returns ------
-    results: pandas.DataFrame
-        Indexed by unit_id
-        Columns: p_raw (float, uncorrected p-value), p_corrected (float, only returned if fdr_method != None), mean_difference, responsive (bool), direction
-    """
-    if n_preceding_trials is None:
-        baseline_rates = firing_rate_per_trial(spikes, stimulus_onsets, baseline_window)
-    else:
-        baseline_trials = get_baseline_trials(stimulus_onsets, all_trials, n_preceding_trials)
-        if not np.allclose(baseline_trials[n_preceding_trials::n_preceding_trials + 1].start, stimulus_onsets.start): # is this still needed?
-            raise ValueError("Baseline and response onsets are not aligned trial-for-trial.")
-        baseline_rates = get_mean_baseline_firing_rate(spikes, baseline_trials, baseline_window, n_preceding_trials)
-    
-    response_rates = firing_rate_per_trial(spikes, stimulus_onsets, response_window)
-
-    p_raw = []
-    mean_difference = []
-
-    for unit_id in spikes.index:
-        baseline_rate = baseline_rates.loc[unit_id].values
-        response_rate = response_rates.loc[unit_id].values
-
-        difference = response_rate - baseline_rate
-        mean_difference.append(np.mean(difference))
-
-        if np.all(difference == 0):
-            p_raw.append(1.0) # change to np.nan?
-        else:     
-            _, p_value = wilcoxon(difference, alternative = alternative, **kwargs_wilcoxon) # returns statisitc, p value
-            p_raw.append(p_value)
-
-    results = pd.DataFrame({"p_raw": p_raw, "mean_diff": mean_difference}, index=spikes.index)
-
-    if fdr_method is not None: # correct for multiple comparisons
-        _, results["p_corrected"], _, _ = multipletests(results["p_raw"], alpha=alpha, method=fdr_method)
-        results["significant"] = results["p_corrected"] < alpha
-    else:
-        results["significant"] = results["p_raw"] < alpha
-
-    # assess direction of significant responses
-    results["direction"] = np.where(results["significant"], np.where(results["mean_diff"] > 0, "excitation", "suppression"), None)
-        
-    return results
-
-
-def _compute_spike_density_and_baseline_corrected_count(mean_rate, smoothing_seconds, baseline_window, response_window, bin_size):
-    """
-    Applies Gaussian smoothing to mean firing-rate vector (returned by get_peristimulus_data) and computes baseline-corrected spike count
-
-    ------ Parameters ------
-    mean_rate
-        Mean firing rate in spikes/s
-    smoothing_seconds
-        Standard deviation for Gaussian smoothing kernel in s
-    baseline_window: tuple (start, end)
-
-    ------ Returns ------
-    spike_density_function:
-        Smoothed spike-density function (Hz)
-    baseline_corrected_spike_count:
-        positive-area BCSC (spikes)
-    baseline_rate:
-        mean Hz over baseline window
-    """
-    spike_density_function = nap.Tsd(mean_rate.index.values, d=gaussian_filter1d(mean_rate.values, sigma=smoothing_seconds/bin_size))
-    baseline_rate = spike_density_function.get(start = baseline_window[0], end=baseline_window[1]).mean()
-    response_rate = spike_density_function.get(start = response_window[0], end=response_window[1]) - baseline_rate
-    baseline_corrected_spike_count = np.sum(np.maximum(response_rate, 0)) * bin_size # only consider area above baseline (min 0), multiply with bin size to get spike count from rate
-    return spike_density_function, baseline_rate, baseline_corrected_spike_count
-
-
-def _montecarlo(mean_rates, baseline_FR, observed_spike_count, baseline_window, response_window, smoothing_seconds, n_samples, bin_size):
-    """
-    ------ Parameters ------
-    observed_spike_count
-        Baseline corrected spike count observed in response window
-    """
-    n_bins = len(mean_rates)
-    baseline_slice = mean_rates.get_slice(start=baseline_window[0], end=baseline_window[1])
-    response_slice = mean_rates.get_slice(start=response_window[0], end=response_window[1])
-
-    lambda_bin = baseline_FR * bin_size # expected spike count
-    simulated_counts = np.random.poisson(lambda_bin, size=(n_samples, n_bins)) # simulate n_samples PSTHs with baseline spike count
-    simulated_spike_density_fct = gaussian_filter1d(simulated_counts / bin_size, sigma=smoothing_seconds/bin_size, axis=1)
-
-    simulated_baseline = simulated_spike_density_fct[:, baseline_slice].mean(axis=1, keepdims=True)
-    simulated_response = simulated_spike_density_fct[:, response_slice] - simulated_baseline
-    null_spike_count = np.sum(np.maximum(simulated_response, 0.0), axis=1) * bin_size
-
-    null_greater = int((null_spike_count >= observed_spike_count).sum())
-    return (null_greater + 1) / (n_samples + 1)
-
-
-def montecarlo_test_responsive(stimulus_times, spikes, baseline_window, response_window, PSTH_window, smoothing_seconds, PSTH_bin_size = 0.001, n_samples = 1000, alpha = 0.05):
-    """
-    ------ Parameters ------
-    spikes: nap.TsGroup
-    stimuli: nap.IntervalSet or nap.Ts
-        Stimulus onsets to use as reference points
-    PSTH_window: tuple (start, end)
-        Time window for PSTH in seconds
-    smoothing_seconds: float
-        Standard deviation for Gaussian smoothing kernel in seconds
-    PSTH_bin_size: float (default 0.001)
-        bin_size for PSTH in seconds
-    n_samples: int (default 1000)
-        Number of Monte Carlo iterations to perform
-    alpha: float (default 0.05)
-        Significance threshold for responsiveness
-
-    ------ Returns ------
-    pd.DataFrame with unit ids as index and columns:
-        "p_value": p_value from _montecarlo()
-        "significant": boolean flag for responsiveness at given alpha
-    """
-    if isinstance(stimulus_times, nap.IntervalSet):
-        stimulus_times = nap.Ts(stimulus_times.start)
-    
-    ps_data = get_peristimulus_data(spikes, stimulus_times, window=PSTH_window, bin_size=PSTH_bin_size, verbose=False)
-
-    p_values = []
-    for unit_id in spikes.index:
-        mean_rate = ps_data["mean_rates"][unit_id] # spikes/s
-        _, baseline_FR, corrected_spike_count = _compute_spike_density_and_baseline_corrected_count(mean_rate, smoothing_seconds, baseline_window, response_window, PSTH_bin_size)
-        p = _montecarlo(mean_rate, baseline_FR, corrected_spike_count, baseline_window, response_window, smoothing_seconds, n_samples, PSTH_bin_size)
-        p_values.append(p)
-    
-    return pd.DataFrame({"p_value": p_values, "significant": np.array(p_values) < alpha}, index=spikes.index)
-
-
-def peak_detection_responsive(stimulus_times, spikes, baseline_window, response_window, peak_height_threshold, PSTH_bin_size = 0.01):
-    """
-    Finds units with peaks > peak_height_threshold * baseline standard deviation + baseline mean in response window PSTH.
-
-    ------ Parameters ------
-    spikes: nap.TsGroup
-    baseline_window: tuple (start, end)
-    response_window: tuple (start, end)
-    peak_height_threshold: float
-        Number of standard deviations above baseline mean for peak to be considered significant
-    PSTH_bin_size: float (default 0.01)
-        Bin size for PSTH in seconds
-    """
-    if isinstance(stimulus_times, nap.IntervalSet):
-        stimulus_times = nap.Ts(stimulus_times.start)
-    
-    baseline_rate = np.mean(firing_rate_per_trial(spikes, stimulus_times, baseline_window), axis = 0)
-    baseline_sd = np.std(firing_rate_per_trial(spikes, stimulus_times, baseline_window), axis = 0)
-    unit_baselines = pd.DataFrame({"baseline_mean": baseline_rate, "baseline_sd": baseline_sd}, index = pd.Index(spikes.index))
-
-    psth_response_window = get_peristimulus_data(spikes, stimulus_times, response_window, bin_size = PSTH_bin_size, verbose = False, normalization_method = None)
-    
-    responsive_units = []
-    for unit_id in spikes.index:
-        peaks, _ = find_peaks(psth_response_window["mean_rates"][unit_id], height = unit_baselines.loc[unit_id, "baseline_mean"] + peak_height_threshold * unit_baselines.loc[unit_id, "baseline_sd"])
-        # TODO: add trough detection?
-        
-        if len(peaks) != 0:
-            responsive_units.append(unit_id)
-    
-    return responsive_units
-
-
-def classify_responsive_units(stimulus_times, spikes, baseline_window, response_window, method: Literal["wilcoxon", "montecarlo", "peak_detection"], **kwargs):
-    """
-    ------ Parameters ------
-    stimulus_times: nap.IntervalSet or nap.Ts
-        Stimulus onsets to base classification on
-    spikes: nap.TsGroup
-    baseline_window: tuple (start, end)
-    response_window: tuple (start, end)
-
-    ------ Returns ------
-    unit_ids_responsive: list
-    """
-    match method:
-        case "wilcoxon":
-            responsiveness_df = wilcoxon_test_responsive(stimulus_times, spikes, baseline_window=baseline_window, response_window=response_window, **kwargs)
-            unit_ids_responsive = responsiveness_df[responsiveness_df["significant"] == True].index.to_list()
-        case "montecarlo":
-            responsiveness_df = montecarlo_test_responsive(stimulus_times, spikes, baseline_window=baseline_window, response_window=response_window, **kwargs)
-            unit_ids_responsive = responsiveness_df[responsiveness_df["significant"] == True].index.to_list()
-        case "peak_detection":
-            unit_ids_responsive = peak_detection_responsive(stimulus_times, spikes, baseline_window=baseline_window, response_window=response_window, **kwargs)
-        case _:
-            raise ValueError(f"Method {method} not recognized, please choose from: 'wilcoxon', 'montecarlo' or add new method.")
-    
-    return unit_ids_responsive
-
-
 def get_population_heatmap_data(spikes, stimuli, configs, normalization_method, normalization_baseline = None, sort_by: Literal["mean_response", "peak_response", "unit_id", "custom_sorting"] = "unit_id",
                                 sort_window = None, verbose = True, custom_unit_sorting = None, normalization_reference = None):
     # TODO: add check that all ids in custom sorting are in spikes.index (print missing in error message like in other functions)
@@ -936,9 +501,9 @@ def get_population_heatmap_data(spikes, stimuli, configs, normalization_method, 
         case "unit_id":
             sorted_ids = spikes.index
         case "mean_response":
-            sorted_ids = sorted(peristimulus_data["normalized_mean_rates"], key=lambda uid: peristimulus_data["normalized_mean_rates"][uid].restrict(post_window).values.mean(), reverse=True)
+            sorted_ids = sorted(peristimulus_data.normalized_mean_rates, key=lambda uid: peristimulus_data.normalized_mean_rates[uid].restrict(post_window).values.mean(), reverse=True)
         case "peak_response":
-            sorted_ids = sorted(peristimulus_data["normalized_mean_rates"], key=lambda uid: peristimulus_data["normalized_mean_rates"][uid].restrict(post_window).values.max(), reverse=True)
+            sorted_ids = sorted(peristimulus_data.normalized_mean_rates, key=lambda uid: peristimulus_data.normalized_mean_rates[uid].restrict(post_window).values.max(), reverse=True)
         case "custom_sorting":
             if custom_unit_sorting is not None:
                 sorted_ids = custom_unit_sorting
@@ -948,7 +513,7 @@ def get_population_heatmap_data(spikes, stimuli, configs, normalization_method, 
             raise ValueError(f"Invalid sort_by value: {sort_by}. Allowed values: 'mean_response', 'peak_response', 'unit_id', 'custom_sorting'.")
 
     time_edges = np.arange(configs.window[0], configs.window[1] + configs.bin_size, configs.bin_size)
-    plot_matrix = [peristimulus_data["normalized_mean_rates"][uid].values if uid in peristimulus_data["normalized_mean_rates"] else np.full((len(time_edges) - 1), np.nan) 
+    plot_matrix = [peristimulus_data.normalized_mean_rates[uid].values if uid in peristimulus_data.normalized_mean_rates else np.full((len(time_edges) - 1), np.nan) 
                    for uid in sorted_ids] # all units in sorted_ids but not in "normalized_mean_rates" -> np.nan, white in plot (for case "unit_id", "custom_sorting")
  
     return plot_matrix, time_edges, sorted_ids
@@ -980,64 +545,6 @@ def calculate_firing_rate_index(spikes, response_window, stimulus_a, stimulus_b,
     return pd.DataFrame({result_column_name: formula(a_mean, b_mean)}, index=pd.Index(spikes.index, name="unit_id"))
 
 
-def compare_nominal_data(all_unit_ids, units_a, units_b, method: Literal["mcnemar"], **kwargs):
-    # TODO: change variable names to be more general
-    """
-    Compare two sets of nominal data (e.g.: responsive vs. non-responsive units) using specified method.
-    
-    ------ Parameters ------
-    all_unit_ids
-    units_a
-        Units in condition a
-    units_b
-        Units in condition b
-    method: str
-        "mcnemar" -> for paired nominal data
-            If (counts in a + counts in b) < 25, exact test will be used, otherwise chi-squared approximation. Can be overridden by providing "exact" in kwargs.
-        "chi2" -> for unpaired nominal data & large enough sample sizes
-        "fishers_exact_test" -> for unpaired nominal data & small sample sizes (n<5 per cell)
-
-    ------ Returns ------
-    test_statistic
-    p_value
-    """
-
-    units_a_bool = np.isin(all_unit_ids, units_a)
-    units_b_bool = np.isin(all_unit_ids, units_b)
-
-    match method:
-        case "mcnemar":
-            counts_a = np.sum(units_a_bool & units_b_bool)  # counts in both
-            counts_b = np.sum(units_a_bool & ~units_b_bool) # counts in a only
-            counts_c = np.sum(~units_a_bool & units_b_bool) # counts in b only
-            counts_d = np.sum(~units_a_bool & ~units_b_bool) # counts in neither
-            mc_nemar_table = np.array([[counts_a, counts_b], [counts_c, counts_d]]) # square contingency table
-            exact = kwargs.pop("exact", (counts_b + counts_c) < 25) # if exact not provided in kwargs and b + c < 25 use exact test (assumptions mc_nemar)
-            result = mcnemar(mc_nemar_table, exact = exact, **kwargs)
-            return result.statistic, result.pvalue
-        
-        case "chi2":
-            print("Chi-squared test not implemented yet.")
-        
-        case "fishers_exact_test":
-            print("Fisher's exact test not implemented yet.")
-
-        case _:
-            raise ValueError(f"Unsupported method: {method}. Available mehtods are: 'mcnemar'")
-        
-
-def GLM_likelihood_ratio_test(full_result, reduced_result):
-    """
-    Likelihood ratio test (Wilks, 1938) for generalized linear models
-    D = -2*(l_reduced - l_full) ~ chi2k
-    """
-    lr_df = (reduced_result.df_resid - full_result.df_resid)
-    lr_stat = -2*(reduced_result.llf - full_result.llf)
-    lr_p_value = chi2.sf(lr_stat, lr_df)
-
-    return lr_stat, lr_p_value, lr_df
-
-
 def get_response_scatterplot_data(spikes, x_events, y_events, response_metric: Literal["mean_rate", "peak_rate"], response_window, bin_size = None,
                                   x_name: str = "x", y_name: str = "y"):
     """
@@ -1061,66 +568,3 @@ def get_response_scatterplot_data(spikes, x_events, y_events, response_metric: L
         
     results_df = pd.DataFrame({x_name: x_vals, y_name: y_vals}, index = spikes.index) # unit_ids as index
     return results_df.join(spikes.metadata)
-
-
-def compare_paired(comparison_df: pd.DataFrame, test, effect_size_measure = "median_difference", verbose = True, **kwargs):
-    """
-    comparison_df: pandas.DataFrame
-        Rows are observations (len(comparison_df) = N), columns are conditions
-    """
-    match test:
-        case "wilcoxon":
-            if len(comparison_df.columns) != 2:
-                raise ValueError("Wilcoxon test requires exactly two conditions (columns) in comparison_df.")
-            a, b = comparison_df.to_numpy().T
-            difference = b - a
-            if np.all(difference == 0):
-                print("All differences are zero")
-                return None # change?
-            else:
-                stat, p_value = wilcoxon(difference, **kwargs) # returns statisitc, p value
-                if verbose:
-                    print(f"Wilcoxon test: p = {p_value:.4f}, median difference = {np.median(difference):.4f}, N = {len(comparison_df)}")
-                effect_size = np.median(difference) # TODO: implement get_effect_size(effect_size_measure)
-                return TestResults(test=test, p_value=p_value, statistic=stat, n=len(comparison_df), effect_size=effect_size, effect_size_measure=effect_size_measure)
-        case "friedmann":
-            if len(comparison_df.columns) < 2:
-                raise ValueError("Friedman test requires at least two conditions (columns) in comparison_df.")
-            stat, p_value = friedmanchisquare(*[comparison_df[col] for col in comparison_df.columns])
-            if verbose:
-                print(f"Friedman test: p = {p_value:.4f}, statistic = {stat:.4f}, N = {len(comparison_df)}")
-            return TestResults(test=test, p_value=p_value, statistic=stat, n=len(comparison_df))
-        case _:
-            raise ValueError(f"Test {test} not implemented. Please choose 'wilcoxon' or 'friedmann'.")
-
-
-
-## classes ##
-@dataclass
-class AnalysisConfigurations: #TODO: add other configurations that are reusable and not too function-specific, maybe enable adding optional ones
-    window: tuple
-    bin_size: float
-
-    def __post_init__(self):
-        if len(self.window) != 2:
-            raise ValueError("window must be a tuple with (min, max)")
-
-
-@dataclass
-class PeristimulusData: # TODO: use class instead of dict, replace everywhere in code
-    times: dict
-    mean_rates: dict[int, nap.Tsd] # unit ids as keys, nap.Tsd with mean_rates per bin as values
-    standard_deviation: dict
-    normalized_mean_rates = None
-
-
-@dataclass
-class TestResults:
-    test: str
-    p_value: float
-    statistic: float
-    n: int
-    effect_size: float = None
-    effect_size_measure: str = None
-
-# TODO: add normalization configs class? (similar to configs in project specific functions?)

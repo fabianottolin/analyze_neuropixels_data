@@ -78,7 +78,7 @@ def get_lfp_window(recording_information, duration_sample = 10):
     return raw, start_sample, sampling_frequency
 
 
-def manual_outside_channel_detector(neuropixels_data, duration_sample = 10, overwrite_existing_data = False, subset = None, precompute_LFP = True):
+def manual_outside_channel_detector(neuropixels_data, duration_sample = 10, overwrite_existing_data = False, subset = None):
     """
     Interactive UI to detect outside channels manually based on raw LFP voltage heatmap.
 
@@ -91,10 +91,6 @@ def manual_outside_channel_detector(neuropixels_data, duration_sample = 10, over
     subset: list
         List of recording identifiers ('{recording}_{probe}') to do manual outside channel detection for.
         If None all recordings in neuropixels_data.recordings_to_process will be included.
-    precompute_LFP: bool
-        For NP2.0 probes LFP has to be extracted from wideband recording. Since this takes a while, it is recommended to set precompute_LFP = True
-        True -> LFP extracted and saved under final_output_folder/LFP/{recording}/{recording}_{probe}_LFP' before GUI is launched
-        False -> LFP extracted for each recording/shank when needed (slower)
     """
     check_backend()
     print("Initializing widget for manual outside channel detection...")
@@ -126,8 +122,8 @@ def manual_outside_channel_detector(neuropixels_data, duration_sample = 10, over
         recording_identifier = recording_information["output_folder"].recording_identifier
         window_cache = window_caches.setdefault(recording_identifier, {"lock": threading.Lock(), "window": None, "used_by": set(), "lfp_reader": None})
         recording_information["window_cache"] = window_cache
-        if precompute_LFP and recording_information["lfp_path"] is None and window_cache["lfp_reader"] is None: # save/load LFP to avoid repeated extraction
-            lfp_save_path = recording_information["output_folder"].lfp_folder/f"{recording_identifier}_LFP"
+        if recording_information["lfp_path"] is None and window_cache["lfp_reader"] is None: # save/load LFP to avoid repeated extraction
+            lfp_save_path = recording_information["output_folder"].lfp_folder/f"{recording_information["probe"]}_LFP"
             window_cache["lfp_reader"] = WidebandToLFP(recording_information["extracted_recording"], save_path = lfp_save_path)
 
     executor = ThreadPoolExecutor(max_workers = 1)

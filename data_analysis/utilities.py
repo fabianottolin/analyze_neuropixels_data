@@ -7,6 +7,8 @@ import pynapple as nap
 from pathlib import Path
 from typing import Literal
 from scipy.io import loadmat
+from matio import load_from_mat # TODO: check if fixed in newer versions of scipy, if yes remove dependency
+from scipy.io.matlab import MatlabOpaque, mat_struct # same
 from pprint import pformat
 from collections import defaultdict
 import re
@@ -26,6 +28,16 @@ def load_matlab_data(file: Path, mat_variable_name: str, column_names: list = No
     # TODO: automatic addition of variable names, default .mat variable name = None
     matlab_data = loadmat(file, struct_as_record=False, squeeze_me=True)
     matlab_data = matlab_data.get(mat_variable_name, {})
+
+    # HACK: scipy can't read MATLAB string arrays (returns MatlabOpaque) -> replace them with the values read by mat-io
+    matio_data = load_from_mat(file, variable_names = [mat_variable_name]).get(mat_variable_name)
+    for index, element in np.ndenumerate(matlab_data):
+        if isinstance(element, mat_struct):
+            for field_name in element._fieldnames:
+                if isinstance(getattr(element, field_name), MatlabOpaque):
+                    string_values = np.squeeze(matio_data[index][field_name][0, 0]).astype(object)
+                    setattr(element, field_name, string_values.item() if string_values.ndim == 0 else string_values)
+    # TODO: check if this is still necessary with newer versions of scipy, if no remove
 
     mat_dict = mat_to_dict(matlab_data)
     mat_df = pd.DataFrame(mat_dict)
@@ -75,55 +87,6 @@ def get_expected_triggers(parameters, parameter_names, ignore_key_errors = False
         if print_information:
             print(f"\033[33mNo parameters dictionary found, assigning {triggers_if_not_found} trigger(s).\033[0m")
         return triggers_if_not_found # return specified value for protocols without parameters dict
-    
-
-def check_trigger_n(trigger_onset_times, expected_triggers):
-    """
-    Checks if number of extracted triggers matches number of expected triggers.
-
-    ------ Parameters ------
-    trigger_onset_times: dict
-        Keys are trigger types, values array of trigger times in seconds.
-    expected_triggers: dict
-        Keys are trigger types,values are the expected number of triggers.
-            The keys should match keys in trigger_channels dict in configuration file.
-    """
-    for trigger_type, onsets in trigger_onset_times.items():
-        n_triggers = len(onsets)
-        try:
-            expected_n = expected_triggers[trigger_type]
-        except:
-            raise KeyError(f"Trigger type {trigger_type} not found in expected_triggers, please make sure keys in trigger channels (see configuration file) and expected triggers dict match.")
-        if n_triggers != expected_n:
-            raise ValueError(f"Number of {trigger_type} triggers ({n_triggers}) does not match amount of expected triggers ({expected_n})!")
-        else:
-            print(f"Number of {trigger_type} triggers matches expected amount ({int(expected_n)})")
-
-
-def reshape_trigger_times(trigger_onsets_synced, trigger_offsets_synced):
-    """
-    Reformats separate trigger onset dicts into one dict with dataframes containing onset & offset times of each trigger type.
-
-    ------ Parameters ------
-    trigger_onsets_synced: dict
-        Keys are probes that trigger times were synced to, contain dicts with trigger types as keys storing arrays with trigger onset times
-        -> {"probe": {"stimulus_A_triggers": array([onset_1, onset_2, ...]), "stimulus_B_triggers": array([...]), ...}, ...}
-    trigger_offsets_synced: dict
-        Keys are probes that trigger times were synced to, contain dicts with trigger types as keys storing arrays with trigger offset times
-        -> {"probe": {"stimulus_A_triggers": array([offset_1, offset_2, ...]), "stimulus_B_triggers": array([...]), ...}, ...}
-    
-    ------ Returns ------
-    trigger_times_synced: dict
-        Keys are probes that trigger times were synced to, values are dicts with trigger types as keys that contain dataframes with onset & offset times
-        -> {"probe_1": {"stimulus_A_triggers": pd.DataFrame with ["onset", "offset"], "stimulus_B_triggers": pd.DataFrame with ["onset", "offset"], ...},
-            "probe_2": {"stimulus_A_triggers": pd.DataFrame with ["onset", "offset"], "stimulus_B_triggers": pd.DataFrame with ["onset", "offset"], ...}, ...}
-    """
-    trigger_times_synced = {}
-    for stream_id in trigger_onsets_synced:
-        trigger_times_synced[get_probe_name(stream_id)] = {trigger_type: pd.DataFrame({
-            "onset":  trigger_onsets_synced[stream_id][trigger_type],
-            "offset": trigger_offsets_synced[stream_id][trigger_type]}) for trigger_type in trigger_onsets_synced[stream_id]}
-    return trigger_times_synced
 
 
 def create_recording_path_list(recordings_folder, recordings_to_process): # checks if recordings to process exist in recordings folder and creates new list with final file paths
@@ -156,6 +119,7 @@ def get_probe_name(probe_id, recording_software="spikeGLX"):
 
 
 def save_pkl(data, output_path: Path, filename: str):
+    # TODO: make this work with one filepath input as well filename = None?
     if not filename.endswith(".pkl"):
         filename += ".pkl"
     with open(output_path / filename, "wb") as file: pickle.dump(data, file)
@@ -239,3 +203,21 @@ def nested_defaultdict(depth, inner_type = dict):
     if depth == 1:
         return defaultdict(inner_type)
     return defaultdict(lambda: nested_defaultdict(depth - 1, inner_type))
+
+
+def assert_unassigned(column_to_assign, new_assignments, expected_value = None):
+    """
+    Checks if column to assign values to has any unexpected values in rows where new assignments will be made
+
+    Parameters
+    ----------
+    column_to_assign : pd.Series
+        The column to which new values will be assigned
+    new_assignments : array-like
+        Boolean array indicating which rows will be assigned new values
+    expected_value : optional (default is None)
+        The expected value in the column to assign. If None, checks for NaN values.
+    """
+    is_expected_value = column_to_assign.isna() if pd.isna(expected_value) else column_to_assign == expected_value
+    if (already_assigned := new_assignments & ~is_expected_value).any():
+        raise ValueError(f"{already_assigned.sum()} rows already have assinged values ({column_to_assign[already_assigned].unique()}) differing from expected value ('{expected_value}')")

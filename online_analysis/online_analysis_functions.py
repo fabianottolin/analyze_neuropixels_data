@@ -14,7 +14,9 @@ from matplotlib.lines import Line2D
 from spikeinterface.sortingcomponents.peak_detection import detect_peaks
 
 import sys; sys.path.insert(0, str(Path.cwd().parent)) # TODO: make other parts proper modules then remove this hack
-from data_analysis.basic_analyses import get_synced_trigger_times, firing_rate_per_trial
+from data_analysis.triggers import TriggerData
+from data_analysis.recording_data import sync_streams
+from data_analysis.basic_analyses import firing_rate_per_trial
 from data_analysis.utilities import check_streams
 
 def determine_optimal_n_jobs(): # HACK: fix environemnt import issue instead and reuse the function in data_processing/utility_functions.py
@@ -62,19 +64,16 @@ class OnlineAnalysis:
             Index of last trigger belonging to stimulus protocol (e.g.: FRA protocol)
             If None last trigger in recording is used
         """
-        if expected_triggers is None:
-            expected_triggers = {trigger: len(trials_fqs) for trigger in self.trigger_channels}
-            print(f"No expected_triggers specified, using length of trial arrays (n = {expected_triggers}).")
-        elif isinstance(expected_triggers, int):
+        # TODO: add option to provide time window instead of first/last trigger indices to determine where FRA protocol is
+        if isinstance(expected_triggers, int):
             expected_triggers = {"stimulus": expected_triggers}
-        trigger_times = get_synced_trigger_times(self.recording_folder, self.trigger_channels, expected_triggers, online_analysis = True) # TODO: currently this loads/syncs all probes available, even if self.streams != "all", maybe add default argument to function that only picks one probe (pritn syncing to probe imec x)
-        print("Triggers synchronised to probe stream(s).")
-        self.stimulus_times = {probe: np.asarray(trigger_times[probe]["stimulus"]["onset"][slice(first_trigger, last_trigger)]) for probe in self.streams.keys()}
-        assert all(len(onset) == len(trials_fqs) == len(trial_dBs) and np.all(np.diff(onset) > 0) for onset in self.stimulus_times.values()), "Trigger count or timing mismatch"
+        trigger_data = TriggerData(self.recording_folder, self.trigger_channels, expected_triggers = expected_triggers, online_analysis = True)
+        self.sync_pulses = trigger_data.sync_pulses
+        self.stimulus_times = np.asarray(trigger_data.onsets["stimulus"][slice(first_trigger, last_trigger)])
+        assert len(self.stimulus_times) == len(trials_fqs) == len(trial_dBs) and np.all(np.diff(self.stimulus_times) > 0), "Trigger count or timing mismatch"
         self.unique_fqs = np.unique(trials_fqs)
         self.trial_fqs = np.asarray(trials_fqs)
         self.trial_dBs = np.asarray(trial_dBs)
-
 
 
     def estimate_tonotopy(self, method: str, response_window: tuple, baseline_window: tuple, method_kwargs = None, plot = True, select_oddball_pair = False, weigh_by_SNR = True, dB_range = None,
@@ -115,7 +114,7 @@ class OnlineAnalysis:
             
             raw_recording = recordings[probe]
             fs = raw_recording.get_sampling_frequency()
-            f0, f1 = int((self.stimulus_times[probe][0] - 1) * fs), int((self.stimulus_times[probe][-1] + 1) * fs) # 1 second before/after first/last stimulus trigger
+            f0, f1 = int((self.stimulus_times[0] - 1) * fs), int((self.stimulus_times[-1] + 1) * fs) # 1 second before/after first/last stimulus trigger
             assert f1 <= raw_recording.get_num_samples(), f"{probe}: FRA not fully written to disk yet"
             raw_recording = raw_recording.frame_slice(f0, f1)
 
@@ -131,13 +130,12 @@ class OnlineAnalysis:
             for shank_id, shank_recording in recording_dict.items():
                 if shank_id is not None:
                     shank = f"{probe}_shank_{shank_id}"
-                    self.stimulus_times[shank] = self.stimulus_times[probe]
                     self.labels[shank] = f"{self.labels[probe]} (shank {shank_id})"
                 else:
-                    shank = probe
-              
+                    shank = probe                
+
                 peaks = detect_peaks(shank_recording, method = "by_channel", method_kwargs = method_kwargs, job_kwargs = self.si_job_kwargs)
-                crossing_times = (peaks["sample_index"] + f0) / fs
+                crossing_times = sync_streams(self.sync_pulses, probe, (peaks["sample_index"] + f0) / fs) # convert to trigger_channel clock
                 crossing_channels = peaks["channel_index"]
                 order = np.lexsort((crossing_times, crossing_channels)) # sort by channel first, then time
                 crossing_times, crossing_channels = crossing_times[order], crossing_channels[order]
@@ -170,8 +168,8 @@ class OnlineAnalysis:
             print(f"Using all {len(self.trial_dBs)} trials.")
 
         self.results = {}
+        trials = nap.Ts(self.stimulus_times)
         for shank, spikes in self.spikes.items():
-            trials = nap.Ts(self.stimulus_times[shank])
             response_rates = firing_rate_per_trial(spikes, trials, response_window).values
             baseline_rates = firing_rate_per_trial(spikes, trials, baseline_window).values
 

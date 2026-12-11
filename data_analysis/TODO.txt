@@ -1,23 +1,4 @@
-# refactor!
-# split basic analyses.py into trigger_extraction.py, responsivenes.py, statistics.py, peristimulus.py, etc.!
-
-# improve data format/input
-# 	- Data analysis -> input args trigger channels & stimulus df/array
-        - function to assign_trigger_identity, then user just needs to put in array/dict of arrays/df of same length of trigger array
-            - insert_triggers where omission first, but make insert triggers a reusable function
-        - getting array in correct shape should be on user end, but provide some helper functions like mat_to_dict etc.
-            - but probably too much work to standardize as data formats may differ a lot
-		- getting stimulus array from mat -> provided mat to df function 
-		- Organize data:
-			- columns: protocol, stimulus, fq, etc.
-			- one row per trigger
-		- So one matlab strict with strict for each trigger type and one strict for variables not per trial (sampling rate etc?)
-		- Function save trial level params, save other params, then assign for every trigger type
-		- Insert omission trigger everywhere where <d+.5*ISI, >1.5*ISI
-		- If you save ISIs you have starts and can check if all played at current distance with tolerance easily
-
 # urgent
-# use data class for psth_data, change in all functions!
 # TODO: change grand mean PSTH calculation
     # firing_rate_per_unit() --> use groupby level recording to do mean of multiindex and do rec level stats!, this can be reused for grand mean plots
     # organize df like this (index rec & unit, mean firing rate per unit in bin as value, bins as columns)?
@@ -30,6 +11,7 @@
     # if missing := set(units) - set(spikes.index):
      #   raise ValueError(f"Some unit ids were not found in spike data: {missing}")
     # return spikes[list(units)]
+# push improved grand mean calculation, added select_units()
 # enable direct arrays & dfs be passed to plotting functions (e.g.: response scatterplot)
     # via def _resolve(df, value):
     """
@@ -40,7 +22,7 @@
             raise KeyError(f"Column '{value}' not found in scatterplot_df")
         return df[value]
     return value
-# improve trigger extraction, make faster!
+
 
 
 # do before finalizing analyses:
@@ -54,8 +36,19 @@
 
 
 # do eventually
-# add description of ideal data structure & groupby apply functionality to readme !!!
-# save as .nwb format !!!
+- further split basic analyses.py into peristimulus.py, etc.?
+- add description of ideal data structure & groupby apply functionality to readme !!!
+- save as .nwb format !!!
+## triggers
+- enable reading in catGT extracted/synced trigger times when constructing stimulus arrays -> @classmethod .from_txt() for alternative construction
+- implement fixed threshold method
+- implement minimum trigger duration
+- implement OneBox support
+    - trace >> bit?
+- TODO: run this on recording computer after each recording in future? -> save synced extracted trigger times in final output folder/synced_trigger_times.npz
+    - just use class to extract once after rec (once this is properly restructured) enough or any other changes needed?
+    - prevents slow network drive
+    - but keep possibility to extract from network drive if needed
 
 
 # goal for package -> faster data processing, make as low level as possible to get trigger times with correct labels

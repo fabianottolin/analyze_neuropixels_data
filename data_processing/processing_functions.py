@@ -599,7 +599,7 @@ class NeuropixelsData:
                     continue
 
                 # add LFP folder to output paths
-                lfp_path = output_folder.lfp_folder/f"{output_folder.recording_identifier}_LFP"
+                lfp_path = output_folder.lfp_folder/f"{probe_stream.split(".")[0]}_LFP"
                 if lfp_path.exists() and not overwrite_existing_files:
                     print(f"\033[33mWarning: Extracted LFP data already exists for probe, skipping\033[0m\n")
                     continue

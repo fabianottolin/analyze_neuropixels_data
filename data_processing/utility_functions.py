@@ -177,7 +177,7 @@ def get_lfp_path(recording):
 
 class OutputPaths:
     def __init__(self, local_output_folder: Path, final_output_folder: Path, recording, probe, spike_sorter = None):
-        self.recording_identifier = f"{recording}_{probe}"
+        self.recording_identifier = f"{recording}_{probe}" # TODO: use get_probe_name from master_thesis/utilities.py in recording identifier!!!
         self.final_output_folder = final_output_folder  
         self.preprocessing = local_output_folder/"recordings_preprocessed"/recording/probe
         self.figures_folder = final_output_folder/"figures"

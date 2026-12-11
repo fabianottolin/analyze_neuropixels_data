@@ -1,9 +1,8 @@
 ## high priority ##
 - implement multishank manual outside channel detection
+		- test 2 shank test rec!
 		- doesnt work cause channel # is not equal to depth, fix this!
-		- current way of loading LFP takes too long, maybe change somehow?
 		- estimated depth instead of channel # on y
-
 - implement raw data quality metrics!
 - fix detect outside channels batched
 - save information about interpolated/removed channels somewhere!
@@ -20,6 +19,9 @@
 
 ## mid-term ##
 - document custom functions better in README.md
+- add option to skip certain recordings by passing them as dict?
+	- in general there should be option to process only some prbes, addd class/function that handles input -> do in check probe n
+	- for outside channel, i want to skip all NP2.0 files so define recs to skip there
 - add error to manual channel detection if subset not in selected
 - write check if all data exists for certain probe and skip if overwrite is false in run_processing function
 	- prevents separate checks for all steps
@@ -60,7 +62,6 @@
 	- compare spike sorters for IC
 - make available as pip
 	- alternative name if taken: signal processing, universal graphs and analysis routines commonly applied in neuropixels experiments (sugarcane)
-- use get_probe_name from master_thesis/utilities.py in recording identifier!!!
 - separate class for processing functions so things like output etc. can be handled more easily?
 - manual outside channel detection
 	- add progress (recordingx/n) to manual outside channel detection
