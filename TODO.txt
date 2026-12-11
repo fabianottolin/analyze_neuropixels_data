@@ -1,3 +1,7 @@
+# restructure README, use links
+
+# update README to include RecordingData, ExperimentData classes and new TriggerData extraction
+
 # make proper packages, put utilities shared across subparts in separate file
     # pyproject.toml -> name, description, dependencies
         # make sure dependencies for subprojects are the same
