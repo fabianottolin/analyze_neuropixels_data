@@ -1,0 +1,5 @@
+# needed for version 0.106.0
+
+runsorter.py:
+ _run_sorter_by_dict
+folder.mkdir(exist_ok=remove_existing_folder) - instead use -> folder.mkdir(exist_ok=remove_existing_folder, parents = True)

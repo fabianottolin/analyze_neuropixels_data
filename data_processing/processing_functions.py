@@ -184,6 +184,11 @@ def pre_preprocessing(recording, custom_preprocessing_parameters):
     saturation_parameters = custom_preprocessing_parameters.pop("detect_saturation_periods", None)
     if saturation_parameters is not None:
         print("Detecting saturation periods...")
+        # HACK: check if this is fixed in newer spikeinterface versions!
+        # issue: https://github.com/SpikeInterface/spikeinterface/issues/5075
+        if saturation_parameters["saturation_threshold_uV"] is None: # spikeinterface's own None uses 100% and never detects clipping
+            saturation_parameters["saturation_threshold_uV"] = 0.96 * recording.get_annotation("saturation_threshold_uV")
+        ## end hack, remove if fixed in newer spikeinterface versions
         saturation_periods = si_preprocessing.detect_saturation_periods(recording, **saturation_parameters)
             
         for step_name, step_values in custom_preprocessing_parameters.items():

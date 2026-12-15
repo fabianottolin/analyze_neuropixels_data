@@ -1,3 +1,5 @@
 install brainglobe, use brainglobe align slices to histology, then align spikes to histology with IBL GUI -> save as unit metadata?
 
 - option for cleared brains
+
+- intersect with data_analysis

@@ -67,7 +67,7 @@ def curation_plots(sorting_analyzer, curation_method, curation_labels, curation_
     #     si_widgets.plot_bombcell_labels_upset(sorting_analyzer, unit_labels=curation_labels, thresholds=curation_thresholds, unit_labels_to_plot = ["noise", "mua"])
 
     filepath = output_folder.figures_folder/f"curation_{curation_method}"
-    (filepath/"thresholds").mkdir(parents=True, exist_ok=True)
+    filepath.mkdir(parents=True, exist_ok=True)
     waveform_plot.figure.savefig(filepath/f"{output_folder.recording_identifier}_curation_waveforms.png", dpi=300)
-    qm_histogram_plots.figure.savefig(filepath/"thresholds"/f"{output_folder.recording_identifier}_curation_histograms.png", dpi=300)
+    qm_histogram_plots.figure.savefig(filepath/f"{output_folder.recording_identifier}_curation_histograms.png", dpi=300)
     print(f"Figures saved under '{filepath}'")

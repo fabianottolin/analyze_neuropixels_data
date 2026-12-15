@@ -1,14 +1,14 @@
-## Data processing
+# Data processing
 
-### Overview
+## Overview
 The basic steps of the processing pipeline are: preprocessing -> spike sorting -> postprocessing -> curation
 
-### Processing parameters
+## Processing parameters
 The parameters used in the different processing steps are specified in **processing_parameters.py**.
 
 For more details on parameters consult the documentation of spikeinterface.
 
-### User inputs
+## User inputs
 After specifying parameters via *processing_parameters.py*, users only have to provide five variables:
 - **spike_sorter**: the spike sorter to use, needs to match key in processing_parameter.py
     - available options can be seen by running utility code in processing parameters.py
@@ -17,26 +17,26 @@ After specifying parameters via *processing_parameters.py*, users only have to p
 - **local_output_folder**: used for temporary data
 - **final_output_folder**: network folder where final output is saved
 
-### Options for processing
+## Options for processing
 all in one vs single steps (more details below)
 
 **Note:** if processing multiple recordings .run_processing_pipeline uses available temporary disk memory more efficiently (if copying or deleting preprocessing data)
 
-### Outputs
+## Outputs
 The code creates the following folder structure to save the final outputs
 
-### Methods to process data
-#### NeuropixelsData class
+## Methods to process data
+### NeuropixelsData class
 describe class, below description of methods
 
-#### Standalone processing steps
+### Standalone processing steps
 - **.run_preprocessing()**: methods to run specifed method for all probes
     - Inputs:
 - .run_spike_sorting():
 - .run_postprocessing():
 - .automatic_curation():
 
-#### Running all processing steps for each probe with *.run_processing_pipeline()*
+### Running all processing steps for each probe with *.run_processing_pipeline()*
 - Function runs specified processing steps in order for each probe in NeuropixelsData.recordings_to_process
 - Option to remove certain processing steps
 - Decide what happens to temporary data
@@ -57,6 +57,4 @@ streams recorded by SpikeGLX
 - imec0.lf # neuropixels LFP channel
 - nidq # data from NI-DAQ device
 
-## 
-- 
-- ...
+More details in respective python files or in spikeinterface documentation.

@@ -1,6 +1,8 @@
 ## This file contains configurations for Neuropixels data processing pipeline
 ## For processing steps where optimal configurations differ based on spike sorter chosen, parameter settings are stored in a nested dictionary accessed via spike sorter name as key
 
+# TODO: automatically select correct saturation thresholds for probe NP1/2!!!
+
 ## configurations for pre-processing
     # dict keys are order of preprocessing steps
       # detect_saturation_periods -> extra step applied to raw recording before pre-processing
@@ -9,7 +11,7 @@
                                         # " remove_manually_selected_channels" -> removes channels based on manual selection
                                         # "detect_and_correct_drift" -> motion correction                         
             # can be seen in CUSTOM_PREPROCESSING_FUNCTION_MAP (in processing_functions.py))
-preprocessing_configurations = {"kilosort4": {"detect_saturation_periods": {"saturation_threshold_uV": 1200, "diff_threshold_uV": 300}, # NP1.0 saturation_threshold = 1200uV, diff_threshold=300uV/sample; NP2.0 6250uV, 300 (from IBL whitepaper)
+preprocessing_configurations = {"kilosort4": {"detect_saturation_periods": {"saturation_threshold_uV": None, "diff_threshold_uV": 300}, # None -> automatically selected in spiekintervace version > 0.105.0; NP1.0 saturation_threshold = 1200uV, diff_threshold=300uV/sample; NP2.0 6250uV, 300 (from IBL whitepaper)
                                                   # maybe saturation period detection after outside channel removal better? -> test and compare
                                               "remove_manually_selected_channels": {"plot": True, "if_missing_boundary": "skip"}, # removes outside channels detected based on LFP
                                               "spike_interface1": {"highpass_filter": {"freq_min": 300, "filter_order": 3}, # default "freq_min": 300Hz

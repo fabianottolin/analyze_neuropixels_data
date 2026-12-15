@@ -4,13 +4,13 @@ Contains functions for signal processing and common analysis routines (including
 
 Contains separate modules:
 1. online_analysis: for online analysis of a running recording
-    Currently only supports live analysis of frequency tuning, estimated best frequency can then be used to select stimuli for the recording session.
+    - Currently only supports live analysis of frequency tuning, estimated best frequency can then be used to select stimuli for the recording session.
 2. data_processing: for processing raw recordings
-    Uses spikeinterface to implement preprocessing -> spike sorting -> postprocessing -> curation of Neuropixels data
+    - Uses spikeinterface to implement preprocessing -> spike sorting -> postprocessing -> curation of Neuropixels data
 3. data_analysis: for analyzing processed data
-    Handles everything after preprocessing and spike sorting, from assigning trigger identity to plotting basic figures (e.g.: PSTHs, heatmaps)
+    - Handles everything after preprocessing and spike sorting, from assigning trigger identity to plotting basic figures (e.g.: PSTHs, heatmaps)
 4. histology: for registering probe tracks and aligning spikes to brain regions
-    Work in progress, will likely use BrainGlobe
+    - Work in progress, will likely use BrainGlobe
 
 These modules are designed to be used in this order, but can also be run independently.
 
